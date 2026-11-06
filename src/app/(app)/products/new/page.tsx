@@ -171,7 +171,7 @@ function Body() {
               </select>
             </Field>
             <Field label="…or type a new brand" hint="Only if the brand is not in the list"><input className={inputCls} value={f.newBrand} onChange={(e) => set("newBrand", e.target.value)} placeholder="Samsung" /></Field>
-            <Field label="Model name"><input className={inputCls} value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="iPhone 13" /></Field>
+            <Field label="Model name" hint="Without the brand, for example iPhone 15 or Galaxy S25"><input className={inputCls} value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="iPhone 13" /></Field>
             <Field label="Network"><select className={inputCls} value={f.network} onChange={(e) => set("network", e.target.value)}><option>4G</option><option>5G</option></select></Field>
             <Field label="Storage (GB)"><select className={inputCls} value={f.storage} onChange={(e) => set("storage", e.target.value)}>{STORAGE.map((s) => <option key={s}>{s}</option>)}</select></Field>
             <Field label="RAM (GB)"><select className={inputCls} value={f.ram} onChange={(e) => set("ram", e.target.value)}>{RAM.map((s) => <option key={s} value={s}>{s || "Not sure"}</option>)}</select></Field>
