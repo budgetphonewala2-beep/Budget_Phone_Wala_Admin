@@ -7,16 +7,17 @@ import { supabaseBrowser } from "@/lib/supabase/client";
 import { toPaise } from "@/lib/format";
 
 const money = (p: unknown) => (p == null || p === "" ? "" : String(Number(p) / 100));
+const pinCount = (z: Row) => Number((z.delivery_zone_pincodes as { count: number }[] | undefined)?.[0]?.count ?? 0);
 
 async function load() {
   const db = supabaseBrowser();
-  const [s, z, p] = await Promise.all([
+  // zones can hold thousands of PIN codes, so only their count is loaded
+  const [s, z] = await Promise.all([
     db.from("store_settings").select("*").eq("id", 1).single(),
-    db.from("delivery_zones").select("*").order("name"),
-    db.from("delivery_zone_pincodes").select("*"),
+    db.from("delivery_zones").select("*, delivery_zone_pincodes(count)").order("name"),
   ]);
-  for (const r of [s, z, p]) if (r.error) throw r.error;
-  return { s: s.data as Row, zones: (z.data ?? []) as Row[], pins: (p.data ?? []) as Row[] };
+  for (const r of [s, z]) if (r.error) throw r.error;
+  return { s: s.data as Row, zones: (z.data ?? []) as Row[] };
 }
 
 function Body() {
@@ -75,6 +76,17 @@ function Body() {
     }
   }
 
+  async function editFee(z: Row) {
+    const text = window.prompt(`Delivery fee for ${String(z.name)} in rupees (0 for free):`, money(z.fee_paise));
+    if (text == null) return;
+    const fee = toPaise(text);
+    if (fee == null || Number.isNaN(fee)) return setMsg({ kind: "error", text: "Enter an amount like 99 or 99.50." });
+    const { error: e } = await supabaseBrowser().from("delivery_zones").update({ fee_paise: fee }).eq("id", z.id);
+    if (e) return setMsg({ kind: "error", text: errText(e) });
+    setMsg({ kind: "ok", text: "Fee saved. Checkout uses it immediately." });
+    await reload();
+  }
+
   async function toggleZone(id: string, active: boolean) {
     const { error: e } = await supabaseBrowser().from("delivery_zones").update({ is_active: active }).eq("id", id);
     if (e) setMsg({ kind: "error", text: errText(e) }); else await reload();
@@ -115,8 +127,8 @@ function Body() {
                     <Td>{String(z.name)} {!z.is_active && <Badge>Inactive</Badge>}</Td>
                     <Td>₹{money(z.fee_paise)}</Td><Td>{z.free_threshold_paise ? `₹${money(z.free_threshold_paise)}` : "-"}</Td>
                     <Td>{z.cod_allowed ? "Yes" : "No"}</Td><Td>{z.is_serviceable ? "Yes" : "No"}</Td>
-                    <Td className="max-w-xs break-words text-xs">{data.pins.filter((p) => p.zone_id === z.id).map((p) => String(p.pincode)).join(", ") || "-"}</Td>
-                    <Td><Btn kind="ghost" onClick={() => toggleZone(String(z.id), !z.is_active)}>{z.is_active ? "Deactivate" : "Activate"}</Btn></Td>
+                    <Td>{pinCount(z) || "-"}</Td>
+                    <Td><div className="flex flex-wrap gap-1.5"><Btn kind="ghost" onClick={() => editFee(z)}>Edit fee</Btn><Btn kind="ghost" onClick={() => toggleZone(String(z.id), !z.is_active)}>{z.is_active ? "Deactivate" : "Activate"}</Btn></div></Td>
                   </tr>
                 ))}
               </Table>
