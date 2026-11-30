@@ -190,6 +190,10 @@ export function Tabs<T extends string>({ value, onChange, items }: { value: T; o
   );
 }
 
+/** Photos per phone: the shop shows 2 to 4 (front, back, sides). */
+export const MIN_PHOTOS = 2;
+export const MAX_PHOTOS = 4;
+
 /** Shop warranty for one phone, in months. "" means no shop warranty (the default on the shop bill). */
 export const WARRANTY_CHOICES: [string, string][] = [["", "No warranty"], ["6", "6 months"], ["12", "12 months"]];
 export const warrantyText = (m: unknown) => (Number(m) > 0 ? `${Number(m)} month${Number(m) === 1 ? "" : "s"} warranty` : "No shop warranty");

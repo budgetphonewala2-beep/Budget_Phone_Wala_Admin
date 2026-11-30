@@ -2,7 +2,7 @@
 import { use, useState } from "react";
 import Link from "next/link";
 import { Guard, usePerms } from "@/components/shell";
-import { Badge, Btn, Card, Empty, Field, Loading, Modal, Notice, PageHeader, Table, Td, TypeBadge, TypePicker, WarrantyPicker, inputCls, statusTone, warrantyText, type ItemType } from "@/components/ui";
+import { Badge, Btn, Card, Empty, Field, Loading, MAX_PHOTOS, Modal, Notice, PageHeader, Table, Td, TypeBadge, TypePicker, WarrantyPicker, inputCls, statusTone, warrantyText, type ItemType } from "@/components/ui";
 import { errText, rpc, useLoad, type Row } from "@/lib/data";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { label, rupees, toPaise } from "@/lib/format";
@@ -110,8 +110,11 @@ function Body({ id }: { id: string }) {
   }
 
   async function upload(input: HTMLInputElement) {
-    const files = input.files ? Array.from(input.files) : [];
+    const picked = input.files ? Array.from(input.files) : [];
     input.value = "";
+    const room = MAX_PHOTOS - (data?.images.length ?? 0);
+    const files = picked.slice(0, Math.max(0, room));
+    if (picked.length > files.length) setMsg({ kind: "error", text: `A phone can have up to ${MAX_PHOTOS} photos. Delete one to add another.` });
     if (!files.length) return;
     setBusy(true);
     setMsg(null);
@@ -214,7 +217,7 @@ function Body({ id }: { id: string }) {
           <TypePicker value={model.item_type === "new" ? "new" : "used"} onChange={(v) => void setType(v)} disabled={busy || !perms.has("products.update")} />
         </Card>
 
-        <Card title="Photos (the first one is the cover)">
+        <Card title={`Photos · ${images.length}/${MAX_PHOTOS} (the first one is the cover)`}>
           <div className="flex flex-wrap gap-3">
             {images.map((i) => (
               <div key={String(i.id)} className="w-28">
@@ -228,7 +231,7 @@ function Body({ id }: { id: string }) {
             ))}
             {images.length === 0 && <p className="text-sm text-neutral-500">No photos yet. Phones without photos look unfinished in the shop.</p>}
           </div>
-          {perms.has("products.update") && (
+          {perms.has("products.update") && images.length < MAX_PHOTOS && (
             <div className="mt-3"><input aria-label="Upload photos" type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={busy} onChange={(e) => void upload(e.target)} /></div>
           )}
         </Card>

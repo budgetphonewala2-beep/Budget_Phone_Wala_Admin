@@ -2,14 +2,13 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Guard, usePerms } from "@/components/shell";
-import { Btn, Card, Field, Notice, TypePicker, WarrantyPicker, inputCls, type ItemType } from "@/components/ui";
+import { Btn, Card, Field, MAX_PHOTOS, MIN_PHOTOS, Notice, TypePicker, WarrantyPicker, inputCls, type ItemType } from "@/components/ui";
 import { errText, rpc, type Row } from "@/lib/data";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { uploadProductPhoto } from "@/lib/photos";
 import { toPaise } from "@/lib/format";
 
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-const MAX_PHOTOS = 8;
 const STORAGE: [string, string][] = [["32", "32 GB"], ["64", "64 GB"], ["128", "128 GB"], ["256", "256 GB"], ["512", "512 GB"], ["1024", "1 TB"]];
 const RAM: [string, string][] = [["", "Not sure"], ["3", "3 GB"], ["4", "4 GB"], ["6", "6 GB"], ["8", "8 GB"], ["12", "12 GB"], ["16", "16 GB"]];
 const GRADES: [string, string][] = [["A+", "Like new"], ["A", "Very good"], ["B", "Good"], ["C", "Fair"]];
@@ -77,6 +76,7 @@ function Body() {
     if (f.name.trim().length < 2) return setMsg({ kind: "error", text: "Type the model name, for example iPhone 13." });
     if (f.color.trim().length < 2) return setMsg({ kind: "error", text: "Choose or type the colour." });
     if (!isNew && f.battery && !(Number(f.battery) >= 1 && Number(f.battery) <= 100)) return setMsg({ kind: "error", text: "Battery health must be between 1 and 100." });
+    if (files.length < MIN_PHOTOS) return setMsg({ kind: "error", text: `Add at least ${MIN_PHOTOS} photos (front and back). Up to ${MAX_PHOTOS}.` });
     if (price == null || Number.isNaN(price) || price <= 0) return setMsg({ kind: "error", text: "Type the selling price, for example 24999." });
     if (Number.isNaN(mrp)) return setMsg({ kind: "error", text: "MRP must be an amount like 32999." });
     if (f.imei && !/^\d{15}$/.test(f.imei.trim())) return setMsg({ kind: "error", text: "IMEI must be 15 digits (or leave it empty)." });
@@ -211,7 +211,7 @@ function Body() {
               </label>
             )}
           </div>
-          <p className="mt-2 text-xs text-neutral-500">Take photos with your camera or pick from the gallery. The first photo is the cover. Front, back and sides look best.</p>
+          <p className="mt-2 text-xs text-neutral-500">Add {MIN_PHOTOS} to {MAX_PHOTOS} photos: front, back and sides. Take them with the camera or pick from the gallery. The first photo is the cover.</p>
         </Card>
 
         <Card title="Which phone">
