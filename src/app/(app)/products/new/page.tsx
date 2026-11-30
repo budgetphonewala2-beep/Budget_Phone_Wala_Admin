@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Guard, usePerms } from "@/components/shell";
-import { Btn, Card, Field, Notice, PageHeader, inputCls } from "@/components/ui";
+import { Btn, Card, Field, Notice, PageHeader, TypePicker, inputCls, type ItemType } from "@/components/ui";
 import { errText, rpc, type Row } from "@/lib/data";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { uploadProductPhoto } from "@/lib/photos";
@@ -14,7 +14,7 @@ const STORAGE = ["16", "32", "64", "128", "256", "512", "1024"];
 const RAM = ["", "1", "2", "3", "4", "6", "8", "12", "16"];
 
 const blank = {
-  brandId: "", newBrand: "", name: "", network: "4G", year: "", storage: "128", ram: "4", color: "", grade: "A", battery: "",
+  type: "used" as ItemType, brandId: "", newBrand: "", name: "", network: "4G", year: "", storage: "128", ram: "4", color: "", grade: "A", battery: "",
   price: "", mrp: "", accessories: "", defects: "", hasBill: false, hasBox: false, cost: "", imei: "", publish: true,
 };
 
@@ -36,6 +36,7 @@ function Body() {
   useEffect(() => () => previews.forEach((u) => URL.revokeObjectURL(u)), [previews]);
 
   const set = (k: keyof typeof blank, v: string | boolean) => setF((p) => ({ ...p, [k]: v }));
+  const isNew = f.type === "new";
 
   function addFiles(list: FileList | null) {
     if (!list?.length) return;
@@ -73,7 +74,7 @@ function Body() {
       }
       const { data: m, error: me } = await db.from("product_models").insert({
         brand_id: brandId, name: f.name.trim(), slug: slugify(`${f.name}-${Date.now().toString(36)}`),
-        network: f.network, release_year: f.year ? Number(f.year) : null, description: "", status: "draft",
+        network: f.network, release_year: f.year ? Number(f.year) : null, description: "", status: "draft", item_type: f.type,
       }).select("id").single();
       if (me) throw me;
       modelId = String(m.id);
@@ -84,8 +85,10 @@ function Body() {
       if (ve) throw ve;
 
       const body: Row = {
-        variant_id: String(v.id), condition_grade: f.grade, battery_health_pct: f.battery ? Number(f.battery) : null,
-        selling_price_paise: price, mrp_paise: mrp, has_bill: f.hasBill, has_box: f.hasBox, accessories: f.accessories, defects_notes: f.defects,
+        // a new phone is sealed: top grade, full battery, box and bill always included
+        variant_id: String(v.id), condition_grade: isNew ? "A+" : f.grade, battery_health_pct: isNew ? 100 : f.battery ? Number(f.battery) : null,
+        selling_price_paise: price, mrp_paise: mrp, has_bill: isNew || f.hasBill, has_box: isNew || f.hasBox, accessories: f.accessories,
+        defects_notes: isNew ? "" : f.defects,
         status: f.publish && canPublish ? "available" : "draft",
       };
       if (perms.has("inventory.cost.view") && f.cost !== "") body.acquisition_cost_paise = toPaise(f.cost);
@@ -130,7 +133,7 @@ function Body() {
     setSaved(null);
     setMsg(null);
     setFiles([]);
-    setF({ ...blank, publish: canPublish, brandId: f.brandId, newBrand: "", network: f.network });
+    setF({ ...blank, publish: canPublish, type: f.type, brandId: f.brandId, newBrand: "", network: f.network });
   }
 
   if (saved) {
@@ -158,11 +161,19 @@ function Body() {
 
   return (
     <>
-      <PageHeader title="Add a phone" subtitle="Fill this one form. The phone appears in the app as soon as you save, if “Show in the app” is on."
+      <PageHeader title="Add a phone" subtitle="One form. The phone appears in the app as soon as you save, if “Show in the app” is on."
         actions={<Link href="/products"><Btn kind="ghost">Cancel</Btn></Link>} />
       {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
       <div className="space-y-4">
-        <Card title="1. Which phone">
+        <Card title="1. New or second-hand?">
+          <TypePicker value={f.type} onChange={(v) => set("type", v)} disabled={busy} />
+          <p className="mt-2 text-xs text-neutral-500">
+            {isNew ? "Customers see “New”, the brand's warranty and the new-phone terms from your bill."
+              : "Customers see “Second-hand”, the grade and battery health, and the second-hand terms from your bill (no shop warranty)."}
+          </p>
+        </Card>
+
+        <Card title="2. Which phone">
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Brand">
               <select className={inputCls} value={f.brandId} onChange={(e) => set("brandId", e.target.value)}>
@@ -180,22 +191,26 @@ function Body() {
           </div>
         </Card>
 
-        <Card title="2. Condition and price">
+        <Card title={isNew ? "3. Price" : "3. Condition and price"}>
           <div className="grid gap-3 sm:grid-cols-2">
+            {!isNew && <>
             <Field label="Condition grade" hint="A+ like new · A very good · B good · C fair"><select className={inputCls} value={f.grade} onChange={(e) => set("grade", e.target.value)}>{["A+", "A", "B", "C"].map((g) => <option key={g}>{g}</option>)}</select></Field>
             <Field label="Battery health (%)"><input className={inputCls} inputMode="numeric" value={f.battery} onChange={(e) => set("battery", e.target.value)} placeholder="88" /></Field>
+            </>}
             <Field label="Selling price (₹)"><input className={inputCls} inputMode="decimal" value={f.price} onChange={(e) => set("price", e.target.value)} placeholder="24999" /></Field>
             <Field label="Original price / MRP (₹, optional)" hint="Shown struck through"><input className={inputCls} inputMode="decimal" value={f.mrp} onChange={(e) => set("mrp", e.target.value)} /></Field>
             <Field label="Accessories included"><input className={inputCls} value={f.accessories} onChange={(e) => set("accessories", e.target.value)} placeholder="Charger, cable" /></Field>
+            {!isNew && <>
             <Field label="Defects or notes (shown to customers)"><input className={inputCls} value={f.defects} onChange={(e) => set("defects", e.target.value)} placeholder="Tiny scratch on the back" /></Field>
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.hasBill} onChange={(e) => set("hasBill", e.target.checked)} />Original bill available</label>
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.hasBox} onChange={(e) => set("hasBox", e.target.checked)} />Original box available</label>
+            <label className="flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" className="h-5 w-5" checked={f.hasBill} onChange={(e) => set("hasBill", e.target.checked)} />Original bill available</label>
+            <label className="flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" className="h-5 w-5" checked={f.hasBox} onChange={(e) => set("hasBox", e.target.checked)} />Original box available</label>
+            </>}
             {perms.has("inventory.cost.view") && <Field label="What you paid for it (₹, private)" hint="Never shown to customers"><input className={inputCls} inputMode="decimal" value={f.cost} onChange={(e) => set("cost", e.target.value)} /></Field>}
             {perms.has("inventory.imei.view") && <Field label="IMEI (15 digits, private)"><input className={inputCls} inputMode="numeric" value={f.imei} onChange={(e) => set("imei", e.target.value)} autoComplete="off" /></Field>}
           </div>
         </Card>
 
-        <Card title={`3. Photos (up to ${MAX_PHOTOS})`}>
+        <Card title={`4. Photos (up to ${MAX_PHOTOS})`}>
           <p className="mb-2 text-xs text-neutral-500">The first photo is the cover. Photos are resized automatically, so large camera photos are fine. Use JPG, PNG or WebP.</p>
           <div className="flex flex-wrap gap-3">
             {files.map((x, i) => (
@@ -210,21 +225,21 @@ function Body() {
             ))}
           </div>
           {files.length < MAX_PHOTOS && (
-            <div className="mt-3"><input aria-label="Choose photos" type="file" accept="image/*" multiple disabled={busy} onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} /></div>
+            <div className="mt-3"><input aria-label="Choose photos" className="block w-full text-sm file:mr-3 file:min-h-11 file:rounded-xl file:border-0 file:bg-[#D7263D] file:px-4 file:font-semibold file:text-white" type="file" accept="image/*" multiple disabled={busy} onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} /></div>
           )}
         </Card>
 
-        <Card title="4. Publish">
+        <Card title="5. Publish">
           {canPublish ? (
-            <label className="flex items-start gap-2 text-sm">
-              <input type="checkbox" className="mt-1" checked={f.publish} onChange={(e) => set("publish", e.target.checked)} />
+            <label className="flex items-start gap-3 text-sm">
+              <input type="checkbox" className="mt-0.5 h-5 w-5" checked={f.publish} onChange={(e) => set("publish", e.target.checked)} />
               <span><strong>Show in the app now.</strong> Untick to save it as a draft and publish later.</span>
             </label>
           ) : <p className="text-sm text-neutral-600">You can save this phone as a draft. The owner publishes it.</p>}
         </Card>
 
-        <div className="flex items-center gap-3">
-          <Btn disabled={busy} onClick={save}>{busy ? "Saving…" : "Save phone"}</Btn>
+        <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-20 -mx-4 flex items-center gap-3 border-t border-neutral-200 bg-white/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-2xl sm:border lg:bottom-4">
+          <Btn disabled={busy} onClick={save}>{busy ? "Saving…" : isNew ? "Save new phone" : "Save second-hand phone"}</Btn>
           {step && <span className="text-sm text-neutral-600" role="status">{step}</span>}
         </div>
       </div>

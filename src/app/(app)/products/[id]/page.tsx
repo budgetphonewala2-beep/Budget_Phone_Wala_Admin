@@ -2,7 +2,7 @@
 import { use, useState } from "react";
 import Link from "next/link";
 import { Guard, usePerms } from "@/components/shell";
-import { Badge, Btn, Card, Empty, Field, Loading, Modal, Notice, PageHeader, Table, Td, inputCls, statusTone } from "@/components/ui";
+import { Badge, Btn, Card, Empty, Field, Loading, Modal, Notice, PageHeader, Table, Td, TypeBadge, TypePicker, inputCls, statusTone, type ItemType } from "@/components/ui";
 import { errText, rpc, useLoad, type Row } from "@/lib/data";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { label, rupees, toPaise } from "@/lib/format";
@@ -64,10 +64,12 @@ function Body({ id }: { id: string }) {
     if (price == null || Number.isNaN(price) || price <= 0) return setMsg({ kind: "error", text: "Enter a valid selling price." });
     if (Number.isNaN(mrp) || Number.isNaN(cost)) return setMsg({ kind: "error", text: "MRP and cost must be amounts like 12999 or 12999.50." });
     if (unit.imei && !/^\d{15}$/.test(unit.imei.trim())) return setMsg({ kind: "error", text: "IMEI must be 15 digits." });
+    // a new phone is sealed: top grade, full battery, box and bill always included
+    const isNew = data?.model.item_type === "new";
     const body: Row = {
-      id: unit.id, variant_id: unit.variant_id, condition_grade: unit.condition_grade,
-      battery_health_pct: unit.battery ? Number(unit.battery) : null, selling_price_paise: price, mrp_paise: mrp,
-      has_bill: unit.has_bill, has_box: unit.has_box, accessories: unit.accessories, defects_notes: unit.defects,
+      id: unit.id, variant_id: unit.variant_id, condition_grade: isNew ? "A+" : unit.condition_grade,
+      battery_health_pct: isNew ? 100 : unit.battery ? Number(unit.battery) : null, selling_price_paise: price, mrp_paise: mrp,
+      has_bill: isNew || unit.has_bill, has_box: isNew || unit.has_box, accessories: unit.accessories, defects_notes: isNew ? "" : unit.defects,
       warranty_months_override: unit.warranty ? Number(unit.warranty) : null,
     };
     if (!unit.id) body.status = unit.status;
@@ -77,6 +79,16 @@ function Body({ id }: { id: string }) {
       await rpc("admin_upsert_unit", { p: body });
       setUnit(null);
     }, unit.id ? "Unit updated (price changes are audited)." : "Unit created.");
+  }
+
+  async function setType(t: ItemType) {
+    if (t === data?.model.item_type) return;
+    const word = t === "new" ? "New" : "Second-hand";
+    if (!window.confirm(`Show this phone as ${word} in the app? Customers will see the ${word.toLowerCase()} terms of sale.`)) return;
+    await run(async () => {
+      const { error: e } = await supabaseBrowser().from("product_models").update({ item_type: t }).eq("id", id);
+      if (e) throw e;
+    }, `Now shown as ${word}.`);
   }
 
   async function setUnitStatus(u: Row, to: string) {
@@ -138,10 +150,28 @@ function Body({ id }: { id: string }) {
   const { model, variants, units, images } = data;
   const pub = (path: string) => photoUrl(supabaseBrowser(), path);
   const vName = (u: Row) => `${String(u.storage_gb)}GB · ${String(u.color)}`;
+  const unitActions = (u: Row) => (
+                  <div className="flex flex-wrap gap-1.5">
+                    {perms.has("products.update") && !["sold", "reserved"].includes(String(u.status)) && (
+                      <Btn kind="ghost" onClick={() => setUnit({
+                        id: String(u.id), variant_id: String(u.variant_id), condition_grade: String(u.condition_grade), battery: String(u.battery_health_pct ?? ""),
+                        price: String(Number(u.selling_price_paise) / 100), mrp: u.mrp_paise ? String(Number(u.mrp_paise) / 100) : "",
+                        cost: u.acquisition_cost_paise != null ? String(Number(u.acquisition_cost_paise) / 100) : "", imei: "", has_bill: Boolean(u.has_bill), has_box: Boolean(u.has_box),
+                        accessories: String(u.accessories ?? ""), defects: String(u.defects_notes ?? ""), status: String(u.status), warranty: String(u.warranty_months_override ?? ""),
+                      })}>Edit</Btn>
+                    )}
+                    {perms.has("inventory.adjust") && !["sold", "reserved"].includes(String(u.status)) && (
+                      <select aria-label="Change status" className="rounded-lg border border-neutral-300 px-1 py-1 text-xs" value="" onChange={(e) => e.target.value && setUnitStatus(u, e.target.value)}>
+                        <option value="">Status…</option>
+                        {MANUAL.filter((s) => s !== u.status).map((s) => <option key={s} value={s}>{label(s)}</option>)}
+                      </select>
+                    )}
+                  </div>
+  );
 
   return (
     <>
-      <PageHeader title={String(model.name)} subtitle={`Status: ${label(String(model.status))}`} actions={<Link href="/products"><Btn kind="ghost">All models</Btn></Link>} />
+      <PageHeader title={String(model.name)} subtitle={`Status: ${label(String(model.status))}`} actions={<><TypeBadge type={model.item_type} /><Link href="/products"><Btn kind="ghost">All phones</Btn></Link></>} />
       {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
       {(() => {
         const activeVariants = variants.filter((v) => v.status === "active").length;
@@ -168,6 +198,10 @@ function Body({ id }: { id: string }) {
       })()}
 
       <div className="space-y-4">
+        <Card title="New or second-hand?">
+          <TypePicker value={model.item_type === "new" ? "new" : "used"} onChange={(v) => void setType(v)} disabled={busy || !perms.has("products.update")} />
+        </Card>
+
         <Card title="Photos (the first one is the cover)">
           <div className="flex flex-wrap gap-3">
             {images.map((i) => (
@@ -206,7 +240,23 @@ function Body({ id }: { id: string }) {
           <h2 className="text-lg font-bold">Phones in stock</h2>
           {perms.has("products.create") && <Btn disabled={variants.length === 0} onClick={() => setUnit({ ...emptyUnit, status: perms.has("products.publish") ? "available" : "draft", variant_id: String(variants[0]?.id ?? "") })}>Add another unit</Btn>}
         </div>
-        {units.length === 0 ? <Empty>No phone units yet. Add storage and colour above, then press “Add another unit”.</Empty> : (
+        {units.length === 0 ? <Empty>No phone units yet. Add storage and colour above, then press “Add another unit”.</Empty> : (<>
+          <ul className="space-y-3 sm:hidden">
+            {units.map((u) => (
+              <li key={String(u.id)} className="rounded-2xl border border-neutral-200 bg-white p-4 shadow-sm">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-lg font-bold">{rupees(Number(u.selling_price_paise))}</div>
+                    <div className="text-sm text-neutral-600">{vName(u)}{model.item_type === "new" ? " · Sealed" : ` · Grade ${String(u.condition_grade)}${u.battery_health_pct ? ` · ${String(u.battery_health_pct)}%` : ""}`}</div>
+                    <div className="font-mono text-xs text-neutral-400">{String(u.unit_code)}{u.imei_masked ? ` · ${String(u.imei_masked)}` : ""}</div>
+                  </div>
+                  <Badge tone={statusTone(String(u.status))}>{label(String(u.status))}</Badge>
+                </div>
+                <div className="mt-3">{unitActions(u)}</div>
+              </li>
+            ))}
+          </ul>
+          <div className="hidden sm:block">
           <Table head={["Code", "Variant", "Grade", "Battery", "Price", "IMEI", "Status", ""]}>
             {units.map((u) => (
               <tr key={String(u.id)}>
@@ -217,28 +267,12 @@ function Body({ id }: { id: string }) {
                 <Td>{rupees(Number(u.selling_price_paise))}{canCost && u.acquisition_cost_paise != null ? <div className="text-xs text-neutral-500">cost {rupees(Number(u.acquisition_cost_paise))}</div> : null}</Td>
                 <Td className="font-mono text-xs">{String(u.imei_masked ?? "-")}</Td>
                 <Td><Badge tone={statusTone(String(u.status))}>{label(String(u.status))}</Badge></Td>
-                <Td>
-                  <div className="flex flex-wrap gap-1.5">
-                    {perms.has("products.update") && !["sold", "reserved"].includes(String(u.status)) && (
-                      <Btn kind="ghost" onClick={() => setUnit({
-                        id: String(u.id), variant_id: String(u.variant_id), condition_grade: String(u.condition_grade), battery: String(u.battery_health_pct ?? ""),
-                        price: String(Number(u.selling_price_paise) / 100), mrp: u.mrp_paise ? String(Number(u.mrp_paise) / 100) : "",
-                        cost: u.acquisition_cost_paise != null ? String(Number(u.acquisition_cost_paise) / 100) : "", imei: "", has_bill: Boolean(u.has_bill), has_box: Boolean(u.has_box),
-                        accessories: String(u.accessories ?? ""), defects: String(u.defects_notes ?? ""), status: String(u.status), warranty: String(u.warranty_months_override ?? ""),
-                      })}>Edit</Btn>
-                    )}
-                    {perms.has("inventory.adjust") && !["sold", "reserved"].includes(String(u.status)) && (
-                      <select aria-label="Change status" className="rounded-lg border border-neutral-300 px-1 py-1 text-xs" value="" onChange={(e) => e.target.value && setUnitStatus(u, e.target.value)}>
-                        <option value="">Status…</option>
-                        {MANUAL.filter((s) => s !== u.status).map((s) => <option key={s} value={s}>{label(s)}</option>)}
-                      </select>
-                    )}
-                  </div>
-                </Td>
+                <Td>{unitActions(u)}</Td>
               </tr>
             ))}
           </Table>
-        )}
+          </div>
+        </>)}
       </div>
 
       {unit && (
@@ -246,17 +280,19 @@ function Body({ id }: { id: string }) {
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Variant"><select className={inputCls} value={unit.variant_id} disabled={Boolean(unit.id)} onChange={(e) => setUnit({ ...unit, variant_id: e.target.value })}>
               {variants.map((v) => <option key={String(v.id)} value={String(v.id)}>{String(v.storage_gb)}GB · {String(v.color)}</option>)}</select></Field>
-            <Field label="Condition grade"><select className={inputCls} value={unit.condition_grade} onChange={(e) => setUnit({ ...unit, condition_grade: e.target.value })}>{["A+", "A", "B", "C"].map((g) => <option key={g}>{g}</option>)}</select></Field>
+            {model.item_type !== "new" && <Field label="Condition grade"><select className={inputCls} value={unit.condition_grade} onChange={(e) => setUnit({ ...unit, condition_grade: e.target.value })}>{["A+", "A", "B", "C"].map((g) => <option key={g}>{g}</option>)}</select></Field>}
             <Field label="Selling price (₹)"><input className={inputCls} inputMode="decimal" value={unit.price} onChange={(e) => setUnit({ ...unit, price: e.target.value })} /></Field>
             <Field label="MRP (₹)"><input className={inputCls} inputMode="decimal" value={unit.mrp} onChange={(e) => setUnit({ ...unit, mrp: e.target.value })} /></Field>
-            <Field label="Battery health (%)"><input className={inputCls} inputMode="numeric" value={unit.battery} onChange={(e) => setUnit({ ...unit, battery: e.target.value })} /></Field>
-            <Field label="Warranty override (months)" hint="Blank uses the store default"><input className={inputCls} inputMode="numeric" value={unit.warranty} onChange={(e) => setUnit({ ...unit, warranty: e.target.value })} /></Field>
+            {model.item_type !== "new" && <Field label="Battery health (%)"><input className={inputCls} inputMode="numeric" value={unit.battery} onChange={(e) => setUnit({ ...unit, battery: e.target.value })} /></Field>}
+            <Field label="Shop warranty (months)" hint="Leave blank for no shop warranty, as on your bill. Type a number only if you give extra warranty on this phone."><input className={inputCls} inputMode="numeric" value={unit.warranty} onChange={(e) => setUnit({ ...unit, warranty: e.target.value })} /></Field>
             {canCost && <Field label="Acquisition cost (₹)" hint="Never shown to customers"><input className={inputCls} inputMode="decimal" value={unit.cost} onChange={(e) => setUnit({ ...unit, cost: e.target.value })} /></Field>}
             {canImei && <Field label="IMEI (15 digits)" hint={unit.id ? "Leave blank to keep the stored value" : undefined}><input className={inputCls} inputMode="numeric" value={unit.imei} onChange={(e) => setUnit({ ...unit, imei: e.target.value })} autoComplete="off" /></Field>}
             <Field label="Accessories"><input className={inputCls} value={unit.accessories} onChange={(e) => setUnit({ ...unit, accessories: e.target.value })} /></Field>
+            {model.item_type !== "new" && <>
             <Field label="Defects / notes (shown to customers)"><input className={inputCls} value={unit.defects} onChange={(e) => setUnit({ ...unit, defects: e.target.value })} /></Field>
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={unit.has_bill} onChange={(e) => setUnit({ ...unit, has_bill: e.target.checked })} />Original bill</label>
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={unit.has_box} onChange={(e) => setUnit({ ...unit, has_box: e.target.checked })} />Original box</label>
+            <label className="flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" className="h-5 w-5" checked={unit.has_bill} onChange={(e) => setUnit({ ...unit, has_bill: e.target.checked })} />Original bill</label>
+            <label className="flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" className="h-5 w-5" checked={unit.has_box} onChange={(e) => setUnit({ ...unit, has_box: e.target.checked })} />Original box</label>
+            </>}
             {!unit.id && (
               <Field label="Start as" hint="Available publishes the unit to the shop immediately"><select className={inputCls} value={unit.status} onChange={(e) => setUnit({ ...unit, status: e.target.value })}>
                 <option value="draft">Draft</option>{perms.has("products.publish") && <option value="available">Available (publish now)</option>}</select></Field>

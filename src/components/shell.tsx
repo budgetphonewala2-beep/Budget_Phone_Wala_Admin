@@ -52,6 +52,9 @@ const GROUPS: { title: string; more?: boolean; items: NavItem[] }[] = [
   },
 ];
 
+// shorter labels for the phone tab bar
+const SHORT: Record<string, string> = { "/support": "Requests" };
+
 const anyOf = (perms: Perms, spec: string) => spec.split("|").some((p) => perms.has(p));
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -102,7 +105,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const isActive = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
   const link = (n: NavItem) => (
     <Link key={n.href} href={n.href} onClick={() => setOpen(false)} aria-current={isActive(n.href) ? "page" : undefined}
-      className={`flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition ${isActive(n.href) ? "bg-[#D7263D] text-white shadow-sm" : "text-neutral-700 hover:bg-neutral-100"}`}>
+      className={`flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition lg:min-h-0 ${isActive(n.href) ? "bg-[#D7263D] text-white shadow-sm" : "text-neutral-700 hover:bg-neutral-100"}`}>
       <Icon name={n.icon} />
       <span className="truncate">{n.label}</span>
     </Link>
@@ -156,9 +159,9 @@ export function Shell({ children }: { children: ReactNode }) {
         <div className="min-w-0 flex-1">
           {/* mobile top bar */}
           <header className="sticky top-0 z-30 flex items-center justify-between border-b border-neutral-200 bg-white/95 px-4 py-3 backdrop-blur lg:hidden">
-            <div className="flex items-center gap-2">
-              <button aria-label="Open menu" aria-expanded={open} onClick={() => setOpen(true)} className="rounded-lg border border-neutral-300 p-2"><Icon name="menu" /></button>
-              <span className="font-bold text-[#D7263D]">{current?.label ?? "Admin"}</span>
+            <div className="min-w-0">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">BudgetPhonewala</div>
+              <div className="truncate text-base font-bold">{current?.label ?? "Admin"}</div>
             </div>
             <button onClick={signOut} aria-label="Sign out" className="rounded-lg p-2 text-neutral-500"><Icon name="logout" /></button>
           </header>
@@ -172,7 +175,23 @@ export function Shell({ children }: { children: ReactNode }) {
               </div>
             </div>
           )}
-          <main className="mx-auto w-full max-w-7xl p-4 lg:p-8">{children}</main>
+          <main className="mx-auto w-full max-w-7xl p-4 pb-28 lg:p-8">{children}</main>
+          {/* phone: the daily pages are one thumb-tap away; everything else is under More */}
+          <nav aria-label="Quick" className="fixed inset-x-0 bottom-0 z-30 border-t border-neutral-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
+            <div className="mx-auto flex max-w-lg">
+              {main.flatMap((g) => g.items).filter((n) => n.href !== "/customers").slice(0, 4).map((n) => (
+                <Link key={n.href} href={n.href} aria-current={isActive(n.href) ? "page" : undefined}
+                  className={`flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-semibold ${isActive(n.href) ? "text-[#D7263D]" : "text-neutral-500"}`}>
+                  <Icon name={n.icon} size={22} />
+                  <span className="max-w-full truncate px-1">{SHORT[n.href] ?? n.label}</span>
+                </Link>
+              ))}
+              <button onClick={() => setOpen(true)} aria-expanded={open} className={`flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-semibold ${open ? "text-[#D7263D]" : "text-neutral-500"}`}>
+                <Icon name="menu" size={22} />
+                <span>More</span>
+              </button>
+            </div>
+          </nav>
         </div>
       </div>
     </PermCtx.Provider>

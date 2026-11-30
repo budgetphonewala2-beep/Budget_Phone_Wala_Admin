@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Guard, usePerms } from "@/components/shell";
-import { Badge, Btn, Empty, Loading, Notice, PageHeader, Table, Td } from "@/components/ui";
+import { Badge, Btn, Empty, Loading, Notice, PageHeader, Table, Tabs, Td, TypeBadge, inputCls } from "@/components/ui";
 import { errText, useLoad, type Row } from "@/lib/data";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { label } from "@/lib/format";
@@ -10,7 +10,7 @@ import { label } from "@/lib/format";
 async function load() {
   const db = supabaseBrowser();
   const [models, brands, variants, units, images] = await Promise.all([
-    db.from("product_models").select("id,name,status,network,release_year,brand_id").order("created_at", { ascending: false }),
+    db.from("product_models").select("id,name,status,network,release_year,brand_id,item_type").order("created_at", { ascending: false }),
     db.from("brands").select("id,name,is_active"),
     db.from("product_variants").select("id,model_id,status"),
     db.from("admin_inventory_units").select("model_id,status").limit(5000),
@@ -44,6 +44,8 @@ function Body() {
   const perms = usePerms();
   const { data, error, loading, reload } = useLoad(load, []);
   const [msg, setMsg] = useState<string | null>(null);
+  const [tab, setTab] = useState<"all" | "used" | "new" | "hidden" | "removed">("all");
+  const [query, setQuery] = useState("");
 
   async function setStatus(id: string, status: string) {
     setMsg(null);
@@ -55,43 +57,100 @@ function Body() {
   }
 
   const brandName = (id: unknown) => String(data?.brands.find((b) => b.id === id)?.name ?? "-");
+  const models = (data?.models ?? []).filter((m) => m.status !== "archived");
+  const count = (fn: (m: Row) => boolean) => models.filter(fn).length;
+  const q = query.trim().toLowerCase();
+  const shown = !data ? [] : (data.models as Row[]).filter((m) => {
+    if (tab === "removed") { if (m.status !== "archived") return false; }
+    else if (m.status === "archived") return false;
+    if (tab === "used" && m.item_type === "new") return false;
+    if (tab === "new" && m.item_type !== "new") return false;
+    if (tab === "hidden" && shopState(data, m).live) return false;
+    return !q || `${brandName(m.brand_id)} ${String(m.name)}`.toLowerCase().includes(q);
+  });
+
+  const actions = (m: Row) => (
+    <div className="flex flex-wrap gap-1.5">
+      <Link href={`/products/${String(m.id)}`}><Btn kind="ghost">Open</Btn></Link>
+      {m.status !== "published" && m.status !== "archived" && perms.has("products.publish") && <Btn kind="ghost" onClick={() => setStatus(String(m.id), "published")}>Publish</Btn>}
+      {m.status === "published" && perms.has("products.publish") && <Btn kind="ghost" onClick={() => setStatus(String(m.id), "draft")}>Hide</Btn>}
+      {m.status === "archived" && perms.has("products.archive") && <Btn kind="ghost" onClick={() => setStatus(String(m.id), "draft")}>Bring back</Btn>}
+      {m.status !== "archived" && perms.has("products.archive") && <Btn kind="danger" onClick={() => { if (window.confirm(`Remove ${String(m.name)} from the shop? Order history is kept, and you can bring it back from the Removed tab.`)) void setStatus(String(m.id), "archived"); }}>Remove</Btn>}
+    </div>
+  );
+  const state = (m: Row) => {
+    const st = shopState(data as Data, m);
+    return (
+      <>
+        <Badge tone={st.live ? "green" : m.status === "archived" ? "red" : "amber"}>{st.live ? "Live in app" : m.status === "archived" ? "Removed" : label(String(m.status)) === "Published" ? "Published, not visible" : "Not visible"}</Badge>
+        <div className="mt-0.5 text-xs text-neutral-500">{st.why}</div>
+      </>
+    );
+  };
 
   return (
     <>
-      <PageHeader title="Phones" subtitle="Everything you sell. “In the app” shows whether customers can see a phone, and what is missing if they cannot."
-        actions={perms.has("products.create") ? <Link href="/products/new"><Btn>Add a phone</Btn></Link> : null} />
+      <PageHeader title="Phones" subtitle="Everything you sell, new and second-hand. “Live in app” means customers can see it; otherwise it says what is missing."
+        actions={perms.has("products.create") ? <Link href="/products/new"><Btn>+ Add a phone</Btn></Link> : null} />
       {(error || msg) && <Notice>{error ?? msg}</Notice>}
       {loading && !data && <Loading />}
-      {data && (data.models.length === 0 ? <Empty>No phones yet. Press “Add a phone” to add your first one.</Empty> : (
-        <Table head={["Phone", "Brand", "Photos", "In the app", ""]}>
-          {data.models.map((m) => {
-            const s = shopState(data, m);
-            const photos = data.images.filter((i) => i.model_id === m.id).length;
-            return (
-              <tr key={String(m.id)}>
-                <Td>
-                  <Link className="font-semibold text-[#D7263D] underline" href={`/products/${String(m.id)}`}>{String(m.name)}</Link>
-                  <div className="text-xs text-neutral-500">{String(m.network ?? "")}{m.release_year ? ` · ${String(m.release_year)}` : ""}</div>
-                </Td>
-                <Td>{brandName(m.brand_id)}</Td>
-                <Td>{photos === 0 ? <span className="text-amber-700">None</span> : photos}</Td>
-                <Td>
-                  <Badge tone={s.live ? "green" : m.status === "archived" ? "red" : "amber"}>{s.live ? "Live" : label(String(m.status)) === "Published" ? "Published, not visible" : "Not visible"}</Badge>
-                  <div className="mt-0.5 text-xs text-neutral-500">{s.why}</div>
-                </Td>
-                <Td>
-                  <div className="flex flex-wrap gap-1.5">
-                    <Link href={`/products/${String(m.id)}`}><Btn kind="ghost">Open</Btn></Link>
-                    {m.status !== "published" && m.status !== "archived" && perms.has("products.publish") && <Btn kind="ghost" onClick={() => setStatus(String(m.id), "published")}>Publish</Btn>}
-                    {m.status === "published" && perms.has("products.publish") && <Btn kind="ghost" onClick={() => setStatus(String(m.id), "draft")}>Hide</Btn>}
-                    {m.status !== "archived" && perms.has("products.archive") && <Btn kind="danger" onClick={() => { if (window.confirm(`Remove ${String(m.name)} from the shop? Order history is kept.`)) void setStatus(String(m.id), "archived"); }}>Remove</Btn>}
-                  </div>
-                </Td>
-              </tr>
-            );
-          })}
-        </Table>
-      ))}
+      {data && (
+        <>
+          <Tabs value={tab} onChange={setTab} items={[
+            { v: "all", label: "All", count: count(() => true) },
+            { v: "used", label: "Second-hand", count: count((m) => m.item_type !== "new") },
+            { v: "new", label: "New", count: count((m) => m.item_type === "new") },
+            { v: "hidden", label: "Not visible", count: count((m) => !shopState(data, m).live) },
+            { v: "removed", label: "Removed", count: data.models.filter((m) => m.status === "archived").length },
+          ]} />
+          <input className={`${inputCls} mb-3 max-w-md`} type="search" placeholder="Search phones…" aria-label="Search phones" value={query} onChange={(e) => setQuery(e.target.value)} />
+          {shown.length === 0 ? (
+            <Empty>{data.models.length === 0 ? "No phones yet. Press “+ Add a phone” to add your first one." : "No phones here."}</Empty>
+          ) : (
+            <>
+              {/* phone: one card per phone */}
+              <ul className="space-y-3 sm:hidden">
+                {shown.map((m) => {
+                  const photos = data.images.filter((i) => i.model_id === m.id).length;
+                  return (
+                    <li key={String(m.id)} className="rounded-2xl border border-neutral-200 bg-white p-4 shadow-sm">
+                      <div className="flex items-start justify-between gap-2">
+                        <Link href={`/products/${String(m.id)}`} className="min-w-0">
+                          <div className="truncate text-base font-bold">{brandName(m.brand_id)} {String(m.name)}</div>
+                          <div className="text-xs text-neutral-500">{String(m.network ?? "")}{m.release_year ? ` · ${String(m.release_year)}` : ""} · {photos} photo{photos === 1 ? "" : "s"}</div>
+                        </Link>
+                        <TypeBadge type={m.item_type} />
+                      </div>
+                      <div className="mt-2">{state(m)}</div>
+                      <div className="mt-3">{actions(m)}</div>
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="hidden sm:block">
+                <Table head={["Phone", "Type", "Brand", "Photos", "In the app", ""]}>
+                  {shown.map((m) => {
+                    const photos = data.images.filter((i) => i.model_id === m.id).length;
+                    return (
+                      <tr key={String(m.id)}>
+                        <Td>
+                          <Link className="font-semibold text-[#D7263D] underline" href={`/products/${String(m.id)}`}>{String(m.name)}</Link>
+                          <div className="text-xs text-neutral-500">{String(m.network ?? "")}{m.release_year ? ` · ${String(m.release_year)}` : ""}</div>
+                        </Td>
+                        <Td><TypeBadge type={m.item_type} /></Td>
+                        <Td>{brandName(m.brand_id)}</Td>
+                        <Td>{photos === 0 ? <span className="text-amber-700">None</span> : photos}</Td>
+                        <Td>{state(m)}</Td>
+                        <Td>{actions(m)}</Td>
+                      </tr>
+                    );
+                  })}
+                </Table>
+              </div>
+            </>
+          )}
+        </>
+      )}
     </>
   );
 }

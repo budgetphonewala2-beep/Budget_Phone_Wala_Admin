@@ -68,7 +68,7 @@ export function Btn({ children, onClick, kind = "primary", disabled, type = "but
     : "border border-neutral-300 bg-white hover:bg-neutral-50";
   return (
     <button type={type} title={title} disabled={disabled} onClick={onClick}
-      className={`rounded-xl px-3.5 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${k}`}>
+      className={`inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-0 sm:px-3.5 ${k}`}>
       {children}
     </button>
   );
@@ -84,7 +84,8 @@ export function Field({ label, children, hint }: { label: string; children: Reac
   );
 }
 export const inputCls =
-  "w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm outline-none focus:border-[#D7263D] focus:ring-2 focus:ring-[#D7263D]/20";
+  // 16px text on phones stops iOS from zooming into the field; 44px tall controls are easy to tap
+  "w-full min-h-11 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-base outline-none focus:border-[#D7263D] focus:ring-2 focus:ring-[#D7263D]/20 sm:min-h-0 sm:text-sm";
 
 export function Notice({ kind = "error", children }: { kind?: "error" | "ok" | "info"; children: ReactNode }) {
   const c =
@@ -131,14 +132,60 @@ export const Td = ({ children, className = "" }: { children?: ReactNode; classNa
 
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return (
-    <div role="dialog" aria-modal="true" aria-label={title} className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+    <div role="dialog" aria-modal="true" aria-label={title} className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center sm:p-4" onClick={onClose}>
+      <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-t-2xl bg-white p-5 pb-8 shadow-xl sm:rounded-2xl sm:pb-5" onClick={(e) => e.stopPropagation()}>
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-bold">{title}</h2>
           <button aria-label="Close" onClick={onClose} className="rounded-lg px-2 py-1 text-neutral-500 hover:bg-neutral-100">✕</button>
         </div>
         {children}
       </div>
+    </div>
+  );
+}
+
+/** Second-hand or new: the first thing the shop decides about a phone. */
+export type ItemType = "used" | "new";
+export const TYPE_LABEL: Record<ItemType, string> = { used: "Second-hand", new: "New" };
+
+export function TypeBadge({ type }: { type: unknown }) {
+  return type === "new" ? <Badge tone="green">New</Badge> : <Badge tone="gray">Second-hand</Badge>;
+}
+
+/** Two big buttons to choose the phone type; easy to tap on a phone. */
+export function TypePicker({ value, onChange, disabled }: { value: ItemType; onChange: (v: ItemType) => void; disabled?: boolean }) {
+  const opts: { v: ItemType; title: string; text: string }[] = [
+    { v: "used", title: "Second-hand", text: "Used phone: grade, battery health and condition shown" },
+    { v: "new", title: "New", text: "Sealed box with the brand's warranty" },
+  ];
+  return (
+    <div role="radiogroup" aria-label="Phone type" className="grid grid-cols-2 gap-2">
+      {opts.map((o) => (
+        <button key={o.v} type="button" role="radio" aria-checked={value === o.v} disabled={disabled} onClick={() => onChange(o.v)}
+          className={`rounded-2xl border-2 p-3 text-left transition disabled:opacity-60 ${value === o.v ? "border-[#D7263D] bg-red-50" : "border-neutral-200 bg-white hover:border-neutral-300"}`}>
+          <div className="flex items-center gap-2 text-base font-bold">
+            <span className={`flex h-4 w-4 items-center justify-center rounded-full border-2 ${value === o.v ? "border-[#D7263D]" : "border-neutral-300"}`}>
+              {value === o.v && <span className="h-2 w-2 rounded-full bg-[#D7263D]" />}
+            </span>
+            {o.title}
+          </div>
+          <div className="mt-1 text-xs text-neutral-500">{o.text}</div>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Tabs that filter a list; scroll sideways on narrow screens. */
+export function Tabs<T extends string>({ value, onChange, items }: { value: T; onChange: (v: T) => void; items: { v: T; label: string; count?: number }[] }) {
+  return (
+    <div className="-mx-4 mb-3 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0" role="tablist">
+      {items.map((i) => (
+        <button key={i.v} role="tab" aria-selected={value === i.v} onClick={() => onChange(i.v)}
+          className={`min-h-10 shrink-0 rounded-full border px-4 text-sm font-semibold transition ${value === i.v ? "border-[#D7263D] bg-[#D7263D] text-white" : "border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50"}`}>
+          {i.label}{i.count != null && <span className="ml-1.5 opacity-75">{i.count}</span>}
+        </button>
+      ))}
     </div>
   );
 }
