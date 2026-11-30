@@ -1,8 +1,8 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Guard, usePerms } from "@/components/shell";
-import { Btn, Card, Field, Notice, PageHeader, TypePicker, inputCls, type ItemType } from "@/components/ui";
+import { Btn, Card, Field, Notice, TypePicker, inputCls, type ItemType } from "@/components/ui";
 import { errText, rpc, type Row } from "@/lib/data";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { uploadProductPhoto } from "@/lib/photos";
@@ -10,13 +10,35 @@ import { toPaise } from "@/lib/format";
 
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 const MAX_PHOTOS = 8;
-const STORAGE = ["16", "32", "64", "128", "256", "512", "1024"];
-const RAM = ["", "1", "2", "3", "4", "6", "8", "12", "16"];
+const STORAGE: [string, string][] = [["32", "32 GB"], ["64", "64 GB"], ["128", "128 GB"], ["256", "256 GB"], ["512", "512 GB"], ["1024", "1 TB"]];
+const RAM: [string, string][] = [["", "Not sure"], ["3", "3 GB"], ["4", "4 GB"], ["6", "6 GB"], ["8", "8 GB"], ["12", "12 GB"], ["16", "16 GB"]];
+const GRADES: [string, string][] = [["A+", "Like new"], ["A", "Very good"], ["B", "Good"], ["C", "Fair"]];
+const COLOURS = ["Black", "White", "Blue", "Silver", "Gold", "Green", "Purple", "Red", "Natural Titanium", "Midnight", "Starlight"];
 
 const blank = {
-  type: "used" as ItemType, brandId: "", newBrand: "", name: "", network: "4G", year: "", storage: "128", ram: "4", color: "", grade: "A", battery: "",
-  price: "", mrp: "", accessories: "", defects: "", hasBill: false, hasBox: false, cost: "", imei: "", publish: true,
+  type: "used" as ItemType, brandId: "", newBrand: "", otherBrand: false, name: "", network: "5G", year: "", storage: "128", ram: "", color: "",
+  grade: "A", battery: "", price: "", mrp: "", accessories: "", defects: "", hasBill: false, hasBox: false, cost: "", imei: "", publish: true,
 };
+
+/** A big tap-friendly option button. */
+function Chip({ on, onClick, children, sub }: { on: boolean; onClick: () => void; children: ReactNode; sub?: string }) {
+  return (
+    <button type="button" aria-pressed={on} onClick={onClick}
+      className={`min-h-11 rounded-xl border-2 px-3.5 py-1.5 text-left text-sm font-semibold transition ${on ? "border-[#D7263D] bg-red-50 text-[#D7263D]" : "border-neutral-200 bg-white text-neutral-800 hover:border-neutral-300"}`}>
+      {children}
+      {sub && <span className={`block text-[11px] font-medium ${on ? "text-[#D7263D]/80" : "text-neutral-500"}`}>{sub}</span>}
+    </button>
+  );
+}
+
+function Label({ children, hint }: { children: ReactNode; hint?: string }) {
+  return (
+    <div className="mb-2">
+      <div className="text-sm font-semibold text-neutral-800">{children}</div>
+      {hint && <div className="text-xs text-neutral-500">{hint}</div>}
+    </div>
+  );
+}
 
 function Body() {
   const perms = usePerms();
@@ -27,7 +49,7 @@ function Body() {
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState("");
   const [msg, setMsg] = useState<{ kind: "error" | "ok"; text: string } | null>(null);
-  const [saved, setSaved] = useState<{ id: string; live: boolean; photos: number; failed: string[] } | null>(null);
+  const [saved, setSaved] = useState<{ id: string; live: boolean; photos: number; failed: string[]; title: string } | null>(null);
   const previews = useMemo(() => files.map((x) => URL.createObjectURL(x)), [files]);
 
   useEffect(() => {
@@ -37,6 +59,7 @@ function Body() {
 
   const set = (k: keyof typeof blank, v: string | boolean) => setF((p) => ({ ...p, [k]: v }));
   const isNew = f.type === "new";
+  const brandName = f.otherBrand ? f.newBrand.trim() : String(brands.find((b) => String(b.id) === f.brandId)?.name ?? "");
 
   function addFiles(list: FileList | null) {
     if (!list?.length) return;
@@ -44,30 +67,31 @@ function Body() {
     if (next.length > MAX_PHOTOS) setMsg({ kind: "error", text: `You can add up to ${MAX_PHOTOS} photos. The first ${MAX_PHOTOS} were kept.` });
     setFiles(next.slice(0, MAX_PHOTOS));
   }
+  const makeCover = (i: number) => setFiles([files[i], ...files.filter((_, j) => j !== i)]);
 
   async function save() {
     setMsg(null);
     const price = toPaise(f.price);
     const mrp = toPaise(f.mrp);
-    if (!f.brandId && !f.newBrand.trim()) return setMsg({ kind: "error", text: "Choose a brand, or type a new one." });
-    if (f.name.trim().length < 2) return setMsg({ kind: "error", text: "Enter the model name, for example iPhone 13." });
-    if (f.color.trim().length < 2) return setMsg({ kind: "error", text: "Enter the colour." });
-    if (price == null || Number.isNaN(price) || price <= 0) return setMsg({ kind: "error", text: "Enter the selling price, for example 24999." });
-    if (Number.isNaN(mrp)) return setMsg({ kind: "error", text: "MRP must be an amount like 12999." });
+    if (!brandName) return setMsg({ kind: "error", text: "Choose the brand." });
+    if (f.name.trim().length < 2) return setMsg({ kind: "error", text: "Type the model name, for example iPhone 13." });
+    if (f.color.trim().length < 2) return setMsg({ kind: "error", text: "Choose or type the colour." });
+    if (!isNew && f.battery && !(Number(f.battery) >= 1 && Number(f.battery) <= 100)) return setMsg({ kind: "error", text: "Battery health must be between 1 and 100." });
+    if (price == null || Number.isNaN(price) || price <= 0) return setMsg({ kind: "error", text: "Type the selling price, for example 24999." });
+    if (Number.isNaN(mrp)) return setMsg({ kind: "error", text: "MRP must be an amount like 32999." });
     if (f.imei && !/^\d{15}$/.test(f.imei.trim())) return setMsg({ kind: "error", text: "IMEI must be 15 digits (or leave it empty)." });
 
     setBusy(true);
     const db = supabaseBrowser();
     let modelId = "";
     try {
-      setStep("Saving phone details…");
-      let brandId = f.brandId;
+      setStep("Saving…");
+      let brandId = f.otherBrand ? "" : f.brandId;
       if (!brandId) {
-        const nb = f.newBrand.trim();
-        const existing = brands.find((b) => String(b.name).toLowerCase() === nb.toLowerCase());
+        const existing = brands.find((b) => String(b.name).toLowerCase() === brandName.toLowerCase());
         if (existing) brandId = String(existing.id);
         else {
-          const { data: b, error: be } = await db.from("brands").insert({ name: nb, slug: slugify(nb) }).select("id").single();
+          const { data: b, error: be } = await db.from("brands").insert({ name: brandName, slug: slugify(brandName) }).select("id").single();
           if (be) throw be;
           brandId = String(b.id);
         }
@@ -111,18 +135,15 @@ function Body() {
 
       let live = false;
       if (f.publish && canPublish) {
-        setStep("Publishing to the app…");
+        setStep("Publishing…");
         const { error: pe } = await db.from("product_models").update({ status: "published", published_at: new Date().toISOString() }).eq("id", modelId);
         if (pe) throw pe;
         live = true;
       }
-      setSaved({ id: modelId, live, photos: done, failed });
+      setSaved({ id: modelId, live, photos: done, failed, title: `${brandName} ${f.name.trim()}` });
     } catch (e) {
-      setMsg({
-        kind: "error",
-        text: `${errText(e)}${modelId ? " The phone was saved as a draft; open it to finish." : ""}`,
-      });
-      if (modelId) setSaved({ id: modelId, live: false, photos: 0, failed: [] });
+      setMsg({ kind: "error", text: `${errText(e)}${modelId ? " The phone was saved as a draft; open it to finish." : ""}` });
+      if (modelId) setSaved({ id: modelId, live: false, photos: 0, failed: [], title: `${brandName} ${f.name.trim()}` });
     } finally {
       setBusy(false);
       setStep("");
@@ -133,117 +154,172 @@ function Body() {
     setSaved(null);
     setMsg(null);
     setFiles([]);
-    setF({ ...blank, publish: canPublish, type: f.type, brandId: f.brandId, newBrand: "", network: f.network });
+    setF({ ...blank, publish: canPublish, type: f.type, brandId: f.brandId, otherBrand: false, network: f.network });
+    window.scrollTo({ top: 0 });
   }
 
   if (saved) {
     return (
-      <>
-        <PageHeader title="Phone saved" />
-        {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
-        <Card>
-          <p className="text-sm">
-            {saved.live
-              ? <>This phone is <strong>live in the app</strong> now (it may take a pull-to-refresh on the home screen to appear).</>
-              : <>This phone is saved as a <strong>draft</strong>. Customers cannot see it until you publish it.</>}
-          </p>
-          <p className="mt-2 text-sm text-neutral-600">{saved.photos} photo{saved.photos === 1 ? "" : "s"} uploaded.</p>
-          {saved.failed.length > 0 && <Notice>{`Some photos were skipped: ${saved.failed.join(" · ")}`}</Notice>}
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Link href={`/products/${saved.id}`}><Btn>Open this phone</Btn></Link>
-            <Btn kind="ghost" onClick={another}>Add another phone</Btn>
-            <Link href="/products"><Btn kind="ghost">All phones</Btn></Link>
-          </div>
-        </Card>
-      </>
+      <div className="mx-auto max-w-xl pt-4 text-center">
+        <div className={`mx-auto flex h-16 w-16 items-center justify-center rounded-full text-3xl ${saved.live ? "bg-green-100" : "bg-amber-100"}`} aria-hidden="true">{saved.live ? "✓" : "✎"}</div>
+        <h1 className="mt-3 text-2xl font-bold">{saved.live ? "Live in the app" : "Saved as a draft"}</h1>
+        <p className="mt-1 text-neutral-600">{saved.title} · {saved.photos} photo{saved.photos === 1 ? "" : "s"}</p>
+        {!saved.live && <p className="mt-1 text-sm text-neutral-500">Customers cannot see it until it is published.</p>}
+        {msg && <div className="mt-3 text-left"><Notice kind={msg.kind}>{msg.text}</Notice></div>}
+        {saved.failed.length > 0 && <div className="mt-3 text-left"><Notice>{`Some photos were skipped: ${saved.failed.join(" · ")}`}</Notice></div>}
+        <div className="mt-6 grid gap-2 sm:grid-cols-2">
+          <Btn onClick={another}>+ Add another phone</Btn>
+          <Link href={`/products/${saved.id}`} className="grid"><Btn kind="ghost">Open this phone</Btn></Link>
+        </div>
+        <Link href="/products" className="mt-4 inline-block text-sm font-semibold text-neutral-500 underline">All phones</Link>
+      </div>
     );
   }
 
   return (
-    <>
-      <PageHeader title="Add a phone" subtitle="One form. The phone appears in the app as soon as you save, if “Show in the app” is on."
-        actions={<Link href="/products"><Btn kind="ghost">Cancel</Btn></Link>} />
-      {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
+    <div className="mx-auto max-w-2xl">
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold tracking-tight">Add a phone</h1>
+        <Link href="/products" className="text-sm font-semibold text-neutral-500 hover:text-[#D7263D]">Cancel</Link>
+      </div>
+
       <div className="space-y-4">
-        <Card title="1. New or second-hand?">
+        <Card title="New or second-hand?">
           <TypePicker value={f.type} onChange={(v) => set("type", v)} disabled={busy} />
-          <p className="mt-2 text-xs text-neutral-500">
-            {isNew ? "Customers see “New”, the brand's warranty and the new-phone terms from your bill."
-              : "Customers see “Second-hand”, the grade and battery health, and the second-hand terms from your bill (no shop warranty)."}
-          </p>
         </Card>
 
-        <Card title="2. Which phone">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Brand">
-              <select className={inputCls} value={f.brandId} onChange={(e) => set("brandId", e.target.value)}>
-                <option value="">Choose…</option>
-                {brands.map((b) => <option key={String(b.id)} value={String(b.id)}>{String(b.name)}</option>)}
-              </select>
-            </Field>
-            <Field label="…or type a new brand" hint="Only if the brand is not in the list"><input className={inputCls} value={f.newBrand} onChange={(e) => set("newBrand", e.target.value)} placeholder="Samsung" /></Field>
-            <Field label="Model name" hint="Without the brand, for example iPhone 15 or Galaxy S25"><input className={inputCls} value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="iPhone 13" /></Field>
-            <Field label="Network"><select className={inputCls} value={f.network} onChange={(e) => set("network", e.target.value)}><option>4G</option><option>5G</option></select></Field>
-            <Field label="Storage (GB)"><select className={inputCls} value={f.storage} onChange={(e) => set("storage", e.target.value)}>{STORAGE.map((s) => <option key={s}>{s}</option>)}</select></Field>
-            <Field label="RAM (GB)"><select className={inputCls} value={f.ram} onChange={(e) => set("ram", e.target.value)}>{RAM.map((s) => <option key={s} value={s}>{s || "Not sure"}</option>)}</select></Field>
-            <Field label="Colour"><input className={inputCls} value={f.color} onChange={(e) => set("color", e.target.value)} placeholder="Midnight Black" /></Field>
-            <Field label="Release year (optional)"><input className={inputCls} inputMode="numeric" value={f.year} onChange={(e) => set("year", e.target.value)} placeholder="2021" /></Field>
-          </div>
-        </Card>
-
-        <Card title={isNew ? "3. Price" : "3. Condition and price"}>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {!isNew && <>
-            <Field label="Condition grade" hint="A+ like new · A very good · B good · C fair"><select className={inputCls} value={f.grade} onChange={(e) => set("grade", e.target.value)}>{["A+", "A", "B", "C"].map((g) => <option key={g}>{g}</option>)}</select></Field>
-            <Field label="Battery health (%)"><input className={inputCls} inputMode="numeric" value={f.battery} onChange={(e) => set("battery", e.target.value)} placeholder="88" /></Field>
-            </>}
-            <Field label="Selling price (₹)"><input className={inputCls} inputMode="decimal" value={f.price} onChange={(e) => set("price", e.target.value)} placeholder="24999" /></Field>
-            <Field label="Original price / MRP (₹, optional)" hint="Shown struck through"><input className={inputCls} inputMode="decimal" value={f.mrp} onChange={(e) => set("mrp", e.target.value)} /></Field>
-            <Field label="Accessories included"><input className={inputCls} value={f.accessories} onChange={(e) => set("accessories", e.target.value)} placeholder="Charger, cable" /></Field>
-            {!isNew && <>
-            <Field label="Defects or notes (shown to customers)"><input className={inputCls} value={f.defects} onChange={(e) => set("defects", e.target.value)} placeholder="Tiny scratch on the back" /></Field>
-            <label className="flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" className="h-5 w-5" checked={f.hasBill} onChange={(e) => set("hasBill", e.target.checked)} />Original bill available</label>
-            <label className="flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" className="h-5 w-5" checked={f.hasBox} onChange={(e) => set("hasBox", e.target.checked)} />Original box available</label>
-            </>}
-            {perms.has("inventory.cost.view") && <Field label="What you paid for it (₹, private)" hint="Never shown to customers"><input className={inputCls} inputMode="decimal" value={f.cost} onChange={(e) => set("cost", e.target.value)} /></Field>}
-            {perms.has("inventory.imei.view") && <Field label="IMEI (15 digits, private)"><input className={inputCls} inputMode="numeric" value={f.imei} onChange={(e) => set("imei", e.target.value)} autoComplete="off" /></Field>}
-          </div>
-        </Card>
-
-        <Card title={`4. Photos (up to ${MAX_PHOTOS})`}>
-          <p className="mb-2 text-xs text-neutral-500">The first photo is the cover. Photos are resized automatically, so large camera photos are fine. Use JPG, PNG or WebP.</p>
-          <div className="flex flex-wrap gap-3">
+        <Card title={`Photos · ${files.length}/${MAX_PHOTOS}`}>
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
             {files.map((x, i) => (
-              <div key={`${x.name}-${i}`} className="w-24">
+              <div key={`${x.name}-${i}`} className="relative aspect-square overflow-hidden rounded-xl border border-neutral-200 bg-neutral-50">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={previews[i]} alt={x.name} className="h-24 w-24 rounded-xl border border-neutral-200 object-cover" />
-                <div className="mt-1 flex items-center justify-between text-xs">
-                  <span className="text-neutral-500">{i === 0 ? "Cover" : `#${i + 1}`}</span>
-                  <button type="button" className="text-red-700" aria-label={`Remove photo ${i + 1}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}>Remove</button>
-                </div>
+                <img src={previews[i]} alt={`Photo ${i + 1}`} className="h-full w-full object-cover" />
+                {i === 0
+                  ? <span className="absolute left-1 top-1 rounded-md bg-[#D7263D] px-1.5 py-0.5 text-[10px] font-bold text-white">COVER</span>
+                  : <button type="button" onClick={() => makeCover(i)} className="absolute left-1 top-1 rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-bold text-neutral-700">Make cover</button>}
+                <button type="button" aria-label={`Remove photo ${i + 1}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}
+                  className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-sm font-bold text-white">✕</button>
               </div>
             ))}
+            {files.length < MAX_PHOTOS && (
+              <label className={`flex aspect-square cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-neutral-300 bg-neutral-50 text-center text-neutral-600 hover:border-[#D7263D] hover:text-[#D7263D] ${busy ? "pointer-events-none opacity-50" : ""}`}>
+                <span className="text-2xl" aria-hidden="true">📷</span>
+                <span className="text-xs font-semibold">{files.length === 0 ? "Add photos" : "Add more"}</span>
+                <input type="file" accept="image/*" multiple className="sr-only" disabled={busy} onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
+              </label>
+            )}
           </div>
-          {files.length < MAX_PHOTOS && (
-            <div className="mt-3"><input aria-label="Choose photos" className="block w-full text-sm file:mr-3 file:min-h-11 file:rounded-xl file:border-0 file:bg-[#D7263D] file:px-4 file:font-semibold file:text-white" type="file" accept="image/*" multiple disabled={busy} onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} /></div>
-          )}
+          <p className="mt-2 text-xs text-neutral-500">Take photos with your camera or pick from the gallery. The first photo is the cover. Front, back and sides look best.</p>
         </Card>
 
-        <Card title="5. Publish">
-          {canPublish ? (
-            <label className="flex items-start gap-3 text-sm">
-              <input type="checkbox" className="mt-0.5 h-5 w-5" checked={f.publish} onChange={(e) => set("publish", e.target.checked)} />
-              <span><strong>Show in the app now.</strong> Untick to save it as a draft and publish later.</span>
-            </label>
-          ) : <p className="text-sm text-neutral-600">You can save this phone as a draft. The owner publishes it.</p>}
+        <Card title="Which phone">
+          <div className="space-y-4">
+            <div>
+              <Label>Brand</Label>
+              <div className="flex flex-wrap gap-2">
+                {brands.map((b) => (
+                  <Chip key={String(b.id)} on={!f.otherBrand && f.brandId === String(b.id)} onClick={() => setF((p) => ({ ...p, brandId: String(b.id), otherBrand: false }))}>{String(b.name)}</Chip>
+                ))}
+                <Chip on={f.otherBrand} onClick={() => setF((p) => ({ ...p, otherBrand: true, brandId: "" }))}>+ Other</Chip>
+              </div>
+              {f.otherBrand && <input className={`${inputCls} mt-2`} value={f.newBrand} onChange={(e) => set("newBrand", e.target.value)} placeholder="Brand name, for example OnePlus" autoFocus />}
+            </div>
+            <Field label="Model name" hint="Without the brand, for example iPhone 15 or Galaxy S24">
+              <input className={inputCls} value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="iPhone 15" autoCapitalize="words" />
+            </Field>
+            <div>
+              <Label>Storage</Label>
+              <div className="flex flex-wrap gap-2">{STORAGE.map(([v, l]) => <Chip key={v} on={f.storage === v} onClick={() => set("storage", v)}>{l}</Chip>)}</div>
+            </div>
+            <div>
+              <Label>RAM</Label>
+              <div className="flex flex-wrap gap-2">{RAM.map(([v, l]) => <Chip key={l} on={f.ram === v} onClick={() => set("ram", v)}>{l}</Chip>)}</div>
+            </div>
+            <div>
+              <Label>Colour</Label>
+              <div className="mb-2 flex flex-wrap gap-2">{COLOURS.map((c) => <Chip key={c} on={f.color === c} onClick={() => set("color", c)}>{c}</Chip>)}</div>
+              <input className={inputCls} value={f.color} onChange={(e) => set("color", e.target.value)} placeholder="Or type the colour" aria-label="Colour" />
+            </div>
+            <div>
+              <Label>Network</Label>
+              <div className="flex gap-2">{["5G", "4G"].map((n) => <Chip key={n} on={f.network === n} onClick={() => set("network", n)}>{n}</Chip>)}</div>
+            </div>
+          </div>
         </Card>
 
-        <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-20 -mx-4 flex items-center gap-3 border-t border-neutral-200 bg-white/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-2xl sm:border lg:bottom-4">
-          <Btn disabled={busy} onClick={save}>{busy ? "Saving…" : isNew ? "Save new phone" : "Save second-hand phone"}</Btn>
-          {step && <span className="text-sm text-neutral-600" role="status">{step}</span>}
+        {!isNew && (
+          <Card title="Condition">
+            <div className="space-y-4">
+              <div>
+                <Label>Grade</Label>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{GRADES.map(([g, l]) => <Chip key={g} on={f.grade === g} onClick={() => set("grade", g)} sub={l}>{g}</Chip>)}</div>
+              </div>
+              <Field label="Battery health (%)" hint="Settings › Battery on the phone">
+                <input className={inputCls} inputMode="numeric" value={f.battery} onChange={(e) => set("battery", e.target.value.replace(/\D/g, "").slice(0, 3))} placeholder="88" />
+              </Field>
+              <div>
+                <Label>Comes with</Label>
+                <div className="flex flex-wrap gap-2">
+                  <Chip on={f.hasBox} onClick={() => set("hasBox", !f.hasBox)}>{f.hasBox ? "✓ " : ""}Original box</Chip>
+                  <Chip on={f.hasBill} onClick={() => set("hasBill", !f.hasBill)}>{f.hasBill ? "✓ " : ""}Original bill</Chip>
+                </div>
+              </div>
+              <Field label="Marks or defects (shown to customers)" hint="Leave empty if there are none">
+                <input className={inputCls} value={f.defects} onChange={(e) => set("defects", e.target.value)} placeholder="Small scratch on the back" />
+              </Field>
+            </div>
+          </Card>
+        )}
+
+        <Card title="Price">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Selling price">
+              <div className="relative">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-lg font-bold text-neutral-500">₹</span>
+                <input className={`${inputCls} pl-8 text-lg font-bold sm:text-lg`} inputMode="numeric" value={f.price} onChange={(e) => set("price", e.target.value.replace(/[^\d.]/g, ""))} placeholder="24999" />
+              </div>
+            </Field>
+            <Field label="MRP (optional)" hint="Shown struck through, with the % off">
+              <div className="relative">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500">₹</span>
+                <input className={`${inputCls} pl-8`} inputMode="numeric" value={f.mrp} onChange={(e) => set("mrp", e.target.value.replace(/[^\d.]/g, ""))} placeholder="34999" />
+              </div>
+            </Field>
+          </div>
+        </Card>
+
+        <details className="group rounded-2xl border border-neutral-200 bg-white shadow-sm">
+          <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between px-4 text-sm font-semibold uppercase tracking-wide text-neutral-500">
+            More details (optional) <span className="transition group-open:rotate-180" aria-hidden="true">▾</span>
+          </summary>
+          <div className="grid gap-3 px-4 pb-4 sm:grid-cols-2">
+            <Field label="Accessories included"><input className={inputCls} value={f.accessories} onChange={(e) => set("accessories", e.target.value)} placeholder="Charger, cable" /></Field>
+            <Field label="Release year"><input className={inputCls} inputMode="numeric" value={f.year} onChange={(e) => set("year", e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="2023" /></Field>
+            {perms.has("inventory.cost.view") && <Field label="What you paid (private)" hint="Never shown to customers"><input className={inputCls} inputMode="numeric" value={f.cost} onChange={(e) => set("cost", e.target.value.replace(/[^\d.]/g, ""))} /></Field>}
+            {perms.has("inventory.imei.view") && <Field label="IMEI (private)" hint="15 digits, never shown to customers"><input className={inputCls} inputMode="numeric" value={f.imei} onChange={(e) => set("imei", e.target.value.replace(/\D/g, "").slice(0, 15))} autoComplete="off" /></Field>}
+          </div>
+        </details>
+
+        {canPublish ? (
+          <label className="flex min-h-14 cursor-pointer items-center justify-between gap-3 rounded-2xl border border-neutral-200 bg-white px-4 shadow-sm">
+            <span>
+              <span className="block text-sm font-semibold">Show in the app now</span>
+              <span className="block text-xs text-neutral-500">Turn off to save as a draft</span>
+            </span>
+            <input type="checkbox" className="peer sr-only" checked={f.publish} onChange={(e) => set("publish", e.target.checked)} />
+            <span className="relative h-7 w-12 shrink-0 rounded-full bg-neutral-300 transition after:absolute after:left-0.5 after:top-0.5 after:h-6 after:w-6 after:rounded-full after:bg-white after:shadow after:transition peer-checked:bg-green-600 peer-checked:after:translate-x-5" aria-hidden="true" />
+          </label>
+        ) : <p className="text-sm text-neutral-600">It is saved as a draft. The owner publishes it.</p>}
+
+        <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-20 -mx-4 border-t border-neutral-200 bg-white/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-2xl sm:border lg:bottom-4">
+          {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
+          <button type="button" disabled={busy} onClick={save}
+            className="min-h-12 w-full rounded-xl bg-[#D7263D] px-4 text-base font-bold text-white transition hover:bg-[#b81f33] active:scale-[0.99] disabled:opacity-60">
+            {busy ? step || "Saving…" : `Save ${isNew ? "new" : "second-hand"} phone${files.length ? ` · ${files.length} photo${files.length === 1 ? "" : "s"}` : ""}`}
+          </button>
         </div>
       </div>
-    </>
+    </div>
   );
 }
 
