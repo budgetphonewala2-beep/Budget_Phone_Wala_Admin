@@ -189,3 +189,28 @@ export function Tabs<T extends string>({ value, onChange, items }: { value: T; o
     </div>
   );
 }
+
+/** Shop warranty for one phone, in months. "" means no shop warranty (the default on the shop bill). */
+export const WARRANTY_CHOICES: [string, string][] = [["", "No warranty"], ["6", "6 months"], ["12", "12 months"]];
+export const warrantyText = (m: unknown) => (Number(m) > 0 ? `${Number(m)} month${Number(m) === 1 ? "" : "s"} warranty` : "No shop warranty");
+
+export function WarrantyPicker({ value, onChange, isNew }: { value: string; onChange: (v: string) => void; isNew?: boolean }) {
+  const custom = value !== "" && !WARRANTY_CHOICES.some(([v]) => v === value);
+  return (
+    <div>
+      <div className="mb-2">
+        <div className="text-sm font-semibold text-neutral-800">{isNew ? "Extra shop warranty" : "Shop warranty"}</div>
+        <div className="text-xs text-neutral-500">{isNew ? "New phones always have the brand's warranty. Add shop warranty only if you give extra." : "What you give on this phone. Customers see it on the phone and on their order."}</div>
+      </div>
+      <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Shop warranty">
+        {WARRANTY_CHOICES.map(([v, l]) => (
+          <button key={l} type="button" role="radio" aria-checked={value === v} onClick={() => onChange(v)}
+            className={`min-h-11 rounded-xl border-2 px-3.5 py-1.5 text-sm font-semibold transition ${value === v ? "border-[#D7263D] bg-red-50 text-[#D7263D]" : "border-neutral-200 bg-white text-neutral-800 hover:border-neutral-300"}`}>
+            {l}
+          </button>
+        ))}
+        {custom && <span className="flex min-h-11 items-center rounded-xl border-2 border-[#D7263D] bg-red-50 px-3.5 text-sm font-semibold text-[#D7263D]">{value} months</span>}
+      </div>
+    </div>
+  );
+}

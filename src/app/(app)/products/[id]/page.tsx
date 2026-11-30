@@ -2,7 +2,7 @@
 import { use, useState } from "react";
 import Link from "next/link";
 import { Guard, usePerms } from "@/components/shell";
-import { Badge, Btn, Card, Empty, Field, Loading, Modal, Notice, PageHeader, Table, Td, TypeBadge, TypePicker, inputCls, statusTone, type ItemType } from "@/components/ui";
+import { Badge, Btn, Card, Empty, Field, Loading, Modal, Notice, PageHeader, Table, Td, TypeBadge, TypePicker, WarrantyPicker, inputCls, statusTone, warrantyText, type ItemType } from "@/components/ui";
 import { errText, rpc, useLoad, type Row } from "@/lib/data";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { label, rupees, toPaise } from "@/lib/format";
@@ -77,8 +77,20 @@ function Body({ id }: { id: string }) {
     if (canImei && unit.imei) body.imei = unit.imei.trim();
     await run(async () => {
       await rpc("admin_upsert_unit", { p: body });
+      await syncListingWarranty();
       setUnit(null);
-    }, unit.id ? "Unit updated (price changes are audited)." : "Unit created.");
+    }, unit.id ? "Saved (price changes are audited)." : "Unit created.");
+  }
+
+  /** The listing card shows one warranty: the shortest one among the phones still for sale, so it never promises more. */
+  async function syncListingWarranty() {
+    const db = supabaseBrowser();
+    const { data: rows, error: e } = await db.from("admin_inventory_units").select("warranty_months_override,status").eq("model_id", id);
+    if (e) throw e;
+    const forSale = (rows ?? []).filter((r) => !["sold", "archived"].includes(String(r.status)));
+    const months = forSale.length ? Math.min(...forSale.map((r) => Number(r.warranty_months_override) || 0)) : 0;
+    const { error: me } = await db.from("product_models").update({ warranty_months_override: months > 0 ? months : null }).eq("id", id);
+    if (me) throw me;
   }
 
   async function setType(t: ItemType) {
@@ -248,6 +260,7 @@ function Body({ id }: { id: string }) {
                   <div>
                     <div className="text-lg font-bold">{rupees(Number(u.selling_price_paise))}</div>
                     <div className="text-sm text-neutral-600">{vName(u)}{model.item_type === "new" ? " · Sealed" : ` · Grade ${String(u.condition_grade)}${u.battery_health_pct ? ` · ${String(u.battery_health_pct)}%` : ""}`}</div>
+                    <div className={`text-xs font-semibold ${Number(u.warranty_months_override) > 0 ? "text-green-700" : "text-neutral-500"}`}>{warrantyText(u.warranty_months_override)}</div>
                     <div className="font-mono text-xs text-neutral-400">{String(u.unit_code)}{u.imei_masked ? ` · ${String(u.imei_masked)}` : ""}</div>
                   </div>
                   <Badge tone={statusTone(String(u.status))}>{label(String(u.status))}</Badge>
@@ -257,13 +270,14 @@ function Body({ id }: { id: string }) {
             ))}
           </ul>
           <div className="hidden sm:block">
-          <Table head={["Code", "Variant", "Grade", "Battery", "Price", "IMEI", "Status", ""]}>
+          <Table head={["Code", "Variant", "Grade", "Battery", "Warranty", "Price", "IMEI", "Status", ""]}>
             {units.map((u) => (
               <tr key={String(u.id)}>
                 <Td className="font-mono text-xs">{String(u.unit_code)}</Td>
                 <Td>{vName(u)}</Td>
                 <Td>{String(u.condition_grade)}</Td>
                 <Td>{u.battery_health_pct ? `${String(u.battery_health_pct)}%` : "-"}</Td>
+                <Td className="whitespace-nowrap">{Number(u.warranty_months_override) > 0 ? `${Number(u.warranty_months_override)} mo` : "None"}</Td>
                 <Td>{rupees(Number(u.selling_price_paise))}{canCost && u.acquisition_cost_paise != null ? <div className="text-xs text-neutral-500">cost {rupees(Number(u.acquisition_cost_paise))}</div> : null}</Td>
                 <Td className="font-mono text-xs">{String(u.imei_masked ?? "-")}</Td>
                 <Td><Badge tone={statusTone(String(u.status))}>{label(String(u.status))}</Badge></Td>
@@ -284,7 +298,7 @@ function Body({ id }: { id: string }) {
             <Field label="Selling price (₹)"><input className={inputCls} inputMode="decimal" value={unit.price} onChange={(e) => setUnit({ ...unit, price: e.target.value })} /></Field>
             <Field label="MRP (₹)"><input className={inputCls} inputMode="decimal" value={unit.mrp} onChange={(e) => setUnit({ ...unit, mrp: e.target.value })} /></Field>
             {model.item_type !== "new" && <Field label="Battery health (%)"><input className={inputCls} inputMode="numeric" value={unit.battery} onChange={(e) => setUnit({ ...unit, battery: e.target.value })} /></Field>}
-            <Field label="Shop warranty (months)" hint="Leave blank for no shop warranty, as on your bill. Type a number only if you give extra warranty on this phone."><input className={inputCls} inputMode="numeric" value={unit.warranty} onChange={(e) => setUnit({ ...unit, warranty: e.target.value })} /></Field>
+            <div className="sm:col-span-2"><WarrantyPicker value={unit.warranty} onChange={(v) => setUnit({ ...unit, warranty: v })} isNew={model.item_type === "new"} /></div>
             {canCost && <Field label="Acquisition cost (₹)" hint="Never shown to customers"><input className={inputCls} inputMode="decimal" value={unit.cost} onChange={(e) => setUnit({ ...unit, cost: e.target.value })} /></Field>}
             {canImei && <Field label="IMEI (15 digits)" hint={unit.id ? "Leave blank to keep the stored value" : undefined}><input className={inputCls} inputMode="numeric" value={unit.imei} onChange={(e) => setUnit({ ...unit, imei: e.target.value })} autoComplete="off" /></Field>}
             <Field label="Accessories"><input className={inputCls} value={unit.accessories} onChange={(e) => setUnit({ ...unit, accessories: e.target.value })} /></Field>

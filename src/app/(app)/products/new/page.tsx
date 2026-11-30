@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Guard, usePerms } from "@/components/shell";
-import { Btn, Card, Field, Notice, TypePicker, inputCls, type ItemType } from "@/components/ui";
+import { Btn, Card, Field, Notice, TypePicker, WarrantyPicker, inputCls, type ItemType } from "@/components/ui";
 import { errText, rpc, type Row } from "@/lib/data";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { uploadProductPhoto } from "@/lib/photos";
@@ -17,7 +17,7 @@ const COLOURS = ["Black", "White", "Blue", "Silver", "Gold", "Green", "Purple", 
 
 const blank = {
   type: "used" as ItemType, brandId: "", newBrand: "", otherBrand: false, name: "", network: "5G", year: "", storage: "128", ram: "", color: "",
-  grade: "A", battery: "", price: "", mrp: "", accessories: "", defects: "", hasBill: false, hasBox: false, cost: "", imei: "", publish: true,
+  grade: "A", battery: "", warranty: "", price: "", mrp: "", accessories: "", defects: "", hasBill: false, hasBox: false, cost: "", imei: "", publish: true,
 };
 
 /** A big tap-friendly option button. */
@@ -49,7 +49,7 @@ function Body() {
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState("");
   const [msg, setMsg] = useState<{ kind: "error" | "ok"; text: string } | null>(null);
-  const [saved, setSaved] = useState<{ id: string; live: boolean; photos: number; failed: string[]; title: string } | null>(null);
+  const [saved, setSaved] = useState<{ id: string; live: boolean; photos: number; failed: string[]; title: string; warranty?: string } | null>(null);
   const previews = useMemo(() => files.map((x) => URL.createObjectURL(x)), [files]);
 
   useEffect(() => {
@@ -99,6 +99,8 @@ function Body() {
       const { data: m, error: me } = await db.from("product_models").insert({
         brand_id: brandId, name: f.name.trim(), slug: slugify(`${f.name}-${Date.now().toString(36)}`),
         network: f.network, release_year: f.year ? Number(f.year) : null, description: "", status: "draft", item_type: f.type,
+        // the listing card shows this; the unit below carries the same value for the order and the warranty claim
+        warranty_months_override: f.warranty ? Number(f.warranty) : null,
       }).select("id").single();
       if (me) throw me;
       modelId = String(m.id);
@@ -112,7 +114,7 @@ function Body() {
         // a new phone is sealed: top grade, full battery, box and bill always included
         variant_id: String(v.id), condition_grade: isNew ? "A+" : f.grade, battery_health_pct: isNew ? 100 : f.battery ? Number(f.battery) : null,
         selling_price_paise: price, mrp_paise: mrp, has_bill: isNew || f.hasBill, has_box: isNew || f.hasBox, accessories: f.accessories,
-        defects_notes: isNew ? "" : f.defects,
+        defects_notes: isNew ? "" : f.defects, warranty_months_override: f.warranty ? Number(f.warranty) : null,
         status: f.publish && canPublish ? "available" : "draft",
       };
       if (perms.has("inventory.cost.view") && f.cost !== "") body.acquisition_cost_paise = toPaise(f.cost);
@@ -140,7 +142,7 @@ function Body() {
         if (pe) throw pe;
         live = true;
       }
-      setSaved({ id: modelId, live, photos: done, failed, title: `${brandName} ${f.name.trim()}` });
+      setSaved({ id: modelId, live, photos: done, failed, title: `${brandName} ${f.name.trim()}`, warranty: f.warranty });
     } catch (e) {
       setMsg({ kind: "error", text: `${errText(e)}${modelId ? " The phone was saved as a draft; open it to finish." : ""}` });
       if (modelId) setSaved({ id: modelId, live: false, photos: 0, failed: [], title: `${brandName} ${f.name.trim()}` });
@@ -163,7 +165,7 @@ function Body() {
       <div className="mx-auto max-w-xl pt-4 text-center">
         <div className={`mx-auto flex h-16 w-16 items-center justify-center rounded-full text-3xl ${saved.live ? "bg-green-100" : "bg-amber-100"}`} aria-hidden="true">{saved.live ? "✓" : "✎"}</div>
         <h1 className="mt-3 text-2xl font-bold">{saved.live ? "Live in the app" : "Saved as a draft"}</h1>
-        <p className="mt-1 text-neutral-600">{saved.title} · {saved.photos} photo{saved.photos === 1 ? "" : "s"}</p>
+        <p className="mt-1 text-neutral-600">{saved.title} · {saved.photos} photo{saved.photos === 1 ? "" : "s"}{saved.warranty ? ` · ${saved.warranty} months warranty` : ""}</p>
         {!saved.live && <p className="mt-1 text-sm text-neutral-500">Customers cannot see it until it is published.</p>}
         {msg && <div className="mt-3 text-left"><Notice kind={msg.kind}>{msg.text}</Notice></div>}
         {saved.failed.length > 0 && <div className="mt-3 text-left"><Notice>{`Some photos were skipped: ${saved.failed.join(" · ")}`}</Notice></div>}
@@ -270,6 +272,10 @@ function Body() {
             </div>
           </Card>
         )}
+
+        <Card title="Warranty">
+          <WarrantyPicker value={f.warranty} onChange={(v) => set("warranty", v)} isNew={isNew} />
+        </Card>
 
         <Card title="Price">
           <div className="grid gap-3 sm:grid-cols-2">
