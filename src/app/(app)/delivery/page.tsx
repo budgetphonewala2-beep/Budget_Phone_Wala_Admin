@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Guard } from "@/components/shell";
-import { Badge, Btn, Card, Empty, Field, Loading, Notice, PageHeader, Table, Td, inputCls } from "@/components/ui";
+import { Badge, Btn, Card, Empty, Field, Loading, Notice, PageHeader, inputCls } from "@/components/ui";
 import { errText, rpc, useLoad, type Row } from "@/lib/data";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { toPaise } from "@/lib/format";
@@ -12,12 +12,19 @@ const pinCount = (z: Row) => Number((z.delivery_zone_pincodes as { count: number
 async function load() {
   const db = supabaseBrowser();
   // zones can hold thousands of PIN codes, so only their count is loaded
-  const [s, z] = await Promise.all([
+  // a zone that covers a whole India Post area holds its xxx001 PIN; that one row tells which area it is
+  const [s, z, heads] = await Promise.all([
     db.from("store_settings").select("*").eq("id", 1).single(),
     db.from("delivery_zones").select("*, delivery_zone_pincodes(count)").order("name"),
+    db.from("delivery_zone_pincodes").select("zone_id,pincode").like("pincode", "%001").limit(1000),
   ]);
-  for (const r of [s, z]) if (r.error) throw r.error;
-  return { s: s.data as Row, zones: (z.data ?? []) as Row[] };
+  for (const r of [s, z, heads]) if (r.error) throw r.error;
+  const area = new Map<string, string>();
+  for (const h of (heads.data ?? []) as Row[]) area.set(String(h.zone_id), String(h.pincode).slice(0, 3));
+  const zones = ((z.data ?? []) as Row[])
+    .map((x): Row => ({ ...x, area: area.get(String(x.id)) ?? "" }))
+    .sort((a, b) => String(a.area || "999").localeCompare(String(b.area || "999")) || String(a.name).localeCompare(String(b.name)));
+  return { s: s.data as Row, zones };
 }
 
 function Body() {
@@ -25,6 +32,18 @@ function Body() {
   const [msg, setMsg] = useState<{ kind: "error" | "ok"; text: string } | null>(null);
   const [f, setF] = useState<Record<string, string | boolean> | null>(null);
   const [zone, setZone] = useState({ name: "", fee: "", free: "", cod: true, serviceable: true, pins: "" });
+  const [pin, setPin] = useState("");
+  const [quote, setQuote] = useState<Row | null>(null);
+
+  async function checkPin() {
+    setQuote(null);
+    if (!/^\d{6}$/.test(pin)) return setMsg({ kind: "error", text: "Type a 6-digit PIN code." });
+    try {
+      setQuote(await rpc<Row>("quote_delivery", { p_pincode: pin, p_subtotal_paise: 2000000, p_fulfillment: "delivery" }));
+    } catch (e) {
+      setMsg({ kind: "error", text: errText(e) });
+    }
+  }
 
   if (data && !f) {
     const s = data.s;
@@ -119,19 +138,50 @@ function Body() {
             <div className="mt-3"><Btn onClick={saveSettings}>Save rules</Btn></div>
           </Card>
 
-          <Card title="Zones">
+          <Card title="Check a PIN code">
+            <p className="mb-2 text-sm text-neutral-600">See exactly what a customer at this PIN pays for delivery at checkout.</p>
+            <div className="flex gap-2">
+              <input className={`${inputCls} max-w-[12rem]`} inputMode="numeric" placeholder="413304" aria-label="PIN code" value={pin}
+                onChange={(e) => { setPin(e.target.value.replace(/\D/g, "").slice(0, 6)); setQuote(null); }} onKeyDown={(e) => e.key === "Enter" && void checkPin()} />
+              <Btn onClick={checkPin}>Check</Btn>
+            </div>
+            {quote && (
+              <div className={`mt-3 rounded-xl border p-3 text-sm ${quote.serviceable ? "border-green-200 bg-green-50" : "border-red-200 bg-red-50"}`}>
+                {quote.serviceable
+                  ? <><strong>We deliver to {pin}</strong> · fee ₹{money(quote.fee_paise)}<div className="text-neutral-600">{quote.zone_name ? `Zone: ${String(quote.zone_name)}` : "Not in a zone: the default fee applies (deliver to unlisted PIN codes is on)."}</div></>
+                  : <><strong>No delivery to {pin}</strong><div className="text-neutral-600">{String(quote.reason ?? quote.message ?? "This PIN is outside your delivery zones.")}</div></>}
+              </div>
+            )}
+          </Card>
+
+          <Card title={`Zones · ${data.zones.length}`}>
+            <p className="mb-3 text-sm text-neutral-600">
+              Each zone is one India Post PIN area: every PIN that starts with the same 3 digits (for example all 413xxx PINs, which
+              include Pandharpur 413304). The towns listed are the main ones in that area.
+            </p>
             {data.zones.length === 0 ? <Empty>No zones. Without zones, the default fee applies everywhere.</Empty> : (
-              <Table head={["Zone", "Fee", "Free above", "COD", "Serviceable", "PIN codes", ""]}>
+              <ul className="divide-y divide-neutral-100 overflow-hidden rounded-2xl border border-neutral-200">
                 {data.zones.map((z) => (
-                  <tr key={String(z.id)}>
-                    <Td>{String(z.name)} {!z.is_active && <Badge>Inactive</Badge>}</Td>
-                    <Td>₹{money(z.fee_paise)}</Td><Td>{z.free_threshold_paise ? `₹${money(z.free_threshold_paise)}` : "-"}</Td>
-                    <Td>{z.cod_allowed ? "Yes" : "No"}</Td><Td>{z.is_serviceable ? "Yes" : "No"}</Td>
-                    <Td>{pinCount(z) || "-"}</Td>
-                    <Td><div className="flex flex-wrap gap-1.5"><Btn kind="ghost" onClick={() => editFee(z)}>Edit fee</Btn><Btn kind="ghost" onClick={() => toggleZone(String(z.id), !z.is_active)}>{z.is_active ? "Deactivate" : "Activate"}</Btn></div></Td>
-                  </tr>
+                  <li key={String(z.id)} className={`flex flex-wrap items-center gap-3 p-3 ${z.is_active ? "bg-white" : "bg-neutral-50 opacity-70"}`}>
+                    <div className="flex h-12 w-16 shrink-0 flex-col items-center justify-center rounded-xl bg-neutral-100 font-mono">
+                      {z.area ? <><span className="text-base font-bold">{String(z.area)}</span><span className="text-[10px] text-neutral-500">xxx</span></> : <span className="text-xs text-neutral-500">{pinCount(z)} PINs</span>}
+                    </div>
+                    <div className="min-w-0 flex-1 basis-48">
+                      <div className="font-semibold">{String(z.name)} {!z.is_active && <Badge>Off</Badge>}</div>
+                      <div className="text-xs text-neutral-500">
+                        {z.area ? `PIN ${String(z.area)}001 – ${String(z.area)}999` : `${pinCount(z)} PIN codes`}
+                        {" · "}{z.is_serviceable ? "Delivers" : "No delivery"}{" · "}COD {z.cod_allowed ? "yes" : "no"}
+                        {z.free_threshold_paise ? ` · free above ₹${money(z.free_threshold_paise)}` : ""}
+                      </div>
+                    </div>
+                    <div className="text-lg font-bold">₹{money(z.fee_paise)}</div>
+                    <div className="flex gap-1.5">
+                      <Btn kind="ghost" onClick={() => editFee(z)}>Edit fee</Btn>
+                      <Btn kind="ghost" onClick={() => toggleZone(String(z.id), !z.is_active)}>{z.is_active ? "Turn off" : "Turn on"}</Btn>
+                    </div>
+                  </li>
                 ))}
-              </Table>
+              </ul>
             )}
             <div className="mt-4 grid gap-3 border-t border-neutral-100 pt-4 sm:grid-cols-3">
               <Field label="New zone name"><input className={inputCls} value={zone.name} onChange={(e) => setZone({ ...zone, name: e.target.value })} /></Field>
