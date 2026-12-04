@@ -19,6 +19,12 @@ const STORAGE = [["64", "64"], ["128", "128"], ["256", "256"], ["512", "512"], [
 const RAM = [["", "?"], ["4", "4"], ["6", "6"], ["8", "8"], ["12", "12"], ["16", "16"]];
 const GRADES = [["A+", "Like new"], ["A", "Very good"], ["B", "Good"], ["C", "Fair"]];
 const PAY = [["cash", "Cash"], ["upi", "UPI"], ["card", "Card"], ["emi", "EMI / finance"], ["other", "Other"]];
+async function fetchNoImei(): Promise<Row[]> {
+  const { data } = await supabaseBrowser().from("admin_inventory_units")
+    .select("id,unit_code,brand,model_name,storage_gb,ram_gb,color,selling_price_paise,status,created_at")
+    .is("imei", null).not("status", "in", "(sold,archived)").order("created_at", { ascending: false }).limit(1000);
+  return (data ?? []) as Row[];
+}
 const rs = (p: unknown) => (p == null || p === "" ? "" : String(Math.round(Number(p) / 100)));
 
 function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
@@ -46,6 +52,31 @@ function Body() {
   const [log, setLog] = useState<LogItem[]>([]);
   const [brands, setBrands] = useState<string[]>([]);
   const [publish, setPublish] = useState(false);
+  // phones listed before scanning existed have no IMEI; a scan can be attached to one of them
+  const [noImei, setNoImei] = useState<Row[] | null>(null);
+  const [attachQ, setAttachQ] = useState("");
+
+  const loadNoImei = useCallback(async () => setNoImei(await fetchNoImei()), []);
+  useEffect(() => { fetchNoImei().then(setNoImei); }, []);
+
+  async function attach(u: Row) {
+    if (!res?.imei) return;
+    if (!window.confirm(`Attach IMEI ${res.imei} to ${String(u.brand)} ${String(u.model_name)} (${String(u.unit_code)})?`)) return;
+    setBusy(true); setMsg(null);
+    try {
+      const cost = draft?.cost ? toPaise(draft.cost) : null;
+      await rpc("admin_attach_imei", { p_unit: u.id, p_imei: res.imei, p_cost_paise: cost });
+      addLog(res.imei, `IMEI attached to ${String(u.brand)} ${String(u.model_name)}`, "green");
+      setMsg({ kind: "ok", text: `IMEI attached to ${String(u.brand)} ${String(u.model_name)}. Scanning it now opens this phone, and its model is learned.` });
+      setDraft(null); setRes(null); setAttachQ("");
+      await loadNoImei();
+    } catch (e) {
+      setMsg({ kind: "error", text: errText(e) });
+    } finally {
+      setBusy(false);
+      focusScan();
+    }
+  }
 
   useEffect(() => {
     supabaseBrowser().from("brands").select("name").order("name").then(({ data }) => setBrands((data ?? []).map((b) => String(b.name))));
@@ -256,6 +287,32 @@ function Body() {
             </div>
             {res.known && !editing && <button type="button" className="text-sm font-semibold text-[#D7263D] underline" onClick={() => setEditing(true)}>Change details</button>}
           </div>
+
+          {noImei && noImei.length > 0 && (() => {
+            const words = (attachQ || `${draft.brand} ${draft.model}`).toLowerCase().split(/\s+/).filter((w) => w.length > 1 && w !== "galaxy");
+            const list = noImei.filter((u) => {
+              const t = `${String(u.brand)} ${String(u.model_name)} ${String(u.storage_gb)} ${String(u.color)} ${String(u.unit_code)}`.toLowerCase();
+              return words.length === 0 || words.every((w) => t.includes(w));
+            }).slice(0, 6);
+            return (
+              <details className="mb-3 rounded-xl border border-blue-200 bg-blue-50 p-3" open={!res.known}>
+                <summary className="cursor-pointer text-sm font-semibold text-blue-900">
+                  Is this phone already in the app? {noImei.length} phone{noImei.length === 1 ? "" : "s"} were added without an IMEI. Pick it to attach this IMEI.
+                </summary>
+                <input className={`${inputCls} mt-2`} placeholder="Search: model, storage, colour, code" value={attachQ} onChange={(e) => setAttachQ(e.target.value)} />
+                <ul className="mt-2 space-y-1.5">
+                  {list.map((u) => (
+                    <li key={String(u.id)} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white p-2 text-sm">
+                      <span><strong>{String(u.brand)} {String(u.model_name)}</strong> · {String(u.storage_gb)} GB · {String(u.color)} · {rupees(Number(u.selling_price_paise))}
+                        <span className="ml-1 font-mono text-xs text-neutral-400">{String(u.unit_code)}</span></span>
+                      <Btn kind="ghost" disabled={busy} onClick={() => void attach(u)}>This one</Btn>
+                    </li>
+                  ))}
+                  {list.length === 0 && <li className="text-sm text-neutral-600">No match. Search another way, or add it below as a new phone.</li>}
+                </ul>
+              </details>
+            );
+          })()}
 
           {!editing ? (
             <div className="mb-3 rounded-xl bg-neutral-50 p-3">
