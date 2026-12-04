@@ -17,8 +17,10 @@ const GROUPS: { title: string; more?: boolean; items: NavItem[] }[] = [
     title: "Daily",
     items: [
       { href: "/", label: "Home", perm: "reports.view", icon: "dashboard" },
-      { href: "/orders", label: "Orders", perm: "orders.read", icon: "orders" },
+      { href: "/scan", label: "Scan", perm: "products.read|inventory.read", icon: "scan" },
       { href: "/products", label: "Phones", perm: "products.read", icon: "products" },
+      { href: "/orders", label: "Orders", perm: "orders.read", icon: "orders" },
+      { href: "/reports", label: "Stock & sales", perm: "reports.view", icon: "chart" },
       { href: "/support", label: "Requests & enquiries", perm: "returns.manage|warranty.manage|enquiries.manage", icon: "support" },
       { href: "/customers", label: "Customers", perm: "customers.read", icon: "customers" },
     ],
@@ -53,7 +55,7 @@ const GROUPS: { title: string; more?: boolean; items: NavItem[] }[] = [
 ];
 
 // shorter labels for the phone tab bar
-const SHORT: Record<string, string> = { "/support": "Requests" };
+const SHORT: Record<string, string> = { "/support": "Requests", "/reports": "Sales" };
 
 const anyOf = (perms: Perms, spec: string) => spec.split("|").some((p) => perms.has(p));
 
