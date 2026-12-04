@@ -13,7 +13,7 @@ async function load() {
     db.from("product_models").select("id,name,status,network,release_year,brand_id,item_type").order("created_at", { ascending: false }),
     db.from("brands").select("id,name,is_active"),
     db.from("product_variants").select("id,model_id,status"),
-    db.from("admin_inventory_units").select("model_id,status").limit(5000),
+    db.from("admin_inventory_units").select("model_id,status,battery_health_pct,imei_masked,acquisition_cost_paise").limit(5000),
     db.from("product_images").select("model_id").not("model_id", "is", null).limit(5000),
   ]);
   for (const r of [models, brands, variants, units, images]) if (r.error) throw r.error;
@@ -24,6 +24,18 @@ async function load() {
 }
 
 type Data = Awaited<ReturnType<typeof load>>;
+
+/** What a listing still needs so it looks complete in the app and works with the barcode scanner and the profit report. */
+function missing(d: Data, m: Row, canCost: boolean): string[] {
+  const units = d.units.filter((u) => u.model_id === m.id && !["sold", "archived"].includes(String(u.status)));
+  const photos = d.images.filter((i) => i.model_id === m.id).length;
+  const out: string[] = [];
+  if (photos < 2) out.push(photos === 0 ? "no photos" : "only 1 photo");
+  if (m.item_type !== "new" && units.some((u) => !u.battery_health_pct)) out.push("battery %");
+  if (units.some((u) => !u.imei_masked)) out.push("IMEI (scan it)");
+  if (canCost && units.some((u) => u.acquisition_cost_paise == null)) out.push("bought-for price");
+  return out;
+}
 
 /** Why a phone is or is not visible in the app. The app lists a model only when it is published, its brand is active, and it has an available unit. */
 function shopState(d: Data, m: Row): { live: boolean; why: string } {
@@ -44,8 +56,9 @@ function Body() {
   const perms = usePerms();
   const { data, error, loading, reload } = useLoad(load, []);
   const [msg, setMsg] = useState<string | null>(null);
-  const [tab, setTab] = useState<"all" | "used" | "new" | "hidden" | "removed">("all");
+  const [tab, setTab] = useState<"all" | "used" | "new" | "needs" | "hidden" | "removed">("all");
   const [query, setQuery] = useState("");
+  const canCost = perms.has("inventory.cost.view");
 
   async function setStatus(id: string, status: string) {
     setMsg(null);
@@ -66,6 +79,7 @@ function Body() {
     if (tab === "used" && m.item_type === "new") return false;
     if (tab === "new" && m.item_type !== "new") return false;
     if (tab === "hidden" && shopState(data, m).live) return false;
+    if (tab === "needs" && missing(data, m, canCost).length === 0) return false;
     return !q || `${brandName(m.brand_id)} ${String(m.name)}`.toLowerCase().includes(q);
   });
 
@@ -84,6 +98,9 @@ function Body() {
       <>
         <Badge tone={st.live ? "green" : m.status === "archived" ? "red" : "amber"}>{st.live ? "Live in app" : m.status === "archived" ? "Removed" : label(String(m.status)) === "Published" ? "Published, not visible" : "Not visible"}</Badge>
         <div className="mt-0.5 text-xs text-neutral-500">{st.why}</div>
+        {m.status !== "archived" && missing(data as Data, m, canCost).length > 0 && (
+          <div className="mt-1 text-xs font-semibold text-amber-700">Add: {missing(data as Data, m, canCost).join(" · ")}</div>
+        )}
       </>
     );
   };
@@ -101,6 +118,7 @@ function Body() {
             { v: "used", label: "Second-hand", count: count((m) => m.item_type !== "new") },
             { v: "new", label: "New", count: count((m) => m.item_type === "new") },
             { v: "hidden", label: "Not visible", count: count((m) => !shopState(data, m).live) },
+            { v: "needs", label: "Needs details", count: count((m) => missing(data, m, canCost).length > 0) },
             { v: "removed", label: "Removed", count: data.models.filter((m) => m.status === "archived").length },
           ]} />
           <input className={`${inputCls} mb-3 max-w-md`} type="search" placeholder="Search phones…" aria-label="Search phones" value={query} onChange={(e) => setQuery(e.target.value)} />
