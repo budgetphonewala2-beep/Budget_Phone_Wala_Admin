@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Guard, usePerms } from "@/components/shell";
-import { Btn, Card, Field, MAX_PHOTOS, MIN_PHOTOS, Notice, TypePicker, WarrantyPicker, inputCls, type ItemType } from "@/components/ui";
+import { Btn, Card, Field, MAX_PHOTOS, MIN_PHOTOS, Notice, OtherNumber, TypePicker, WarrantyPicker, inputCls, type ItemType } from "@/components/ui";
 import { errText, rpc, type Row } from "@/lib/data";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { uploadProductPhoto } from "@/lib/photos";
@@ -231,11 +231,13 @@ function Body() {
             </Field>
             <div>
               <Label>Storage</Label>
-              <div className="flex flex-wrap gap-2">{STORAGE.map(([v, l]) => <Chip key={v} on={f.storage === v} onClick={() => set("storage", v)}>{l}</Chip>)}</div>
+              <div className="flex flex-wrap gap-2">{STORAGE.map(([v, l]) => <Chip key={v} on={f.storage === v} onClick={() => set("storage", v)}>{l}</Chip>)}
+                <OtherNumber value={f.storage} choices={STORAGE.map(([v]) => v)} onChange={(v) => set("storage", v)} suffix="GB" max={4096} label="Other storage in GB" /></div>
             </div>
             <div>
               <Label>RAM</Label>
-              <div className="flex flex-wrap gap-2">{RAM.map(([v, l]) => <Chip key={l} on={f.ram === v} onClick={() => set("ram", v)}>{l}</Chip>)}</div>
+              <div className="flex flex-wrap gap-2">{RAM.map(([v, l]) => <Chip key={l} on={f.ram === v} onClick={() => set("ram", v)}>{l}</Chip>)}
+                <OtherNumber value={f.ram} choices={RAM.map(([v]) => v)} onChange={(v) => set("ram", v)} suffix="GB" max={64} label="Other RAM in GB" /></div>
             </div>
             <div>
               <Label>Colour</Label>

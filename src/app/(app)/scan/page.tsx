@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Guard, usePerms } from "@/components/shell";
-import { Badge, Btn, MAX_PHOTOS, MIN_PHOTOS, Notice, TypeBadge, WARRANTY_CHOICES, inputCls, statusTone, type ItemType } from "@/components/ui";
+import { Badge, Btn, MAX_PHOTOS, MIN_PHOTOS, Notice, OtherNumber, TypeBadge, WARRANTY_CHOICES, inputCls, statusTone, type ItemType } from "@/components/ui";
 import { errText, rpc, type Row } from "@/lib/data";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { label, rupees, toPaise } from "@/lib/format";
@@ -160,11 +160,13 @@ function Body() {
         const ins = await db.from("product_images").insert({ model_id: u.model_id, ...ph, sort_order: have + i + 1, is_primary: have === 0 && i === 0, alt: String(u.model_name) });
         if (ins.error) throw ins.error;
       }
-      await rpc("admin_go_live", { p_unit: u.id });
-      addLog(String(res?.imei ?? u.unit_code), `Live in the app: ${String(u.brand)} ${String(u.model_name)}`, "green");
+      // staff who may add phones but not publish save the photos; the owner then puts the phone live
+      const canLive = perms.has("products.publish");
+      if (canLive) await rpc("admin_go_live", { p_unit: u.id });
+      addLog(String(res?.imei ?? u.unit_code), `${canLive ? "Live in the app" : "Photos saved"}: ${String(u.brand)} ${String(u.model_name)}`, "green");
       setShots([]);
       await scan(barcodeOf(u));
-      setMsg({ kind: "ok", text: `${String(u.brand)} ${String(u.model_name)} is live in the app.` });
+      setMsg({ kind: "ok", text: canLive ? `${String(u.brand)} ${String(u.model_name)} is live in the app.` : "Photos saved. The owner will put this phone live." });
     } catch (e) {
       setMsg({ kind: "error", text: errText(e) });
     } finally {
@@ -330,9 +332,9 @@ function Body() {
             </div>
           )}
 
-          {["draft", "unavailable", "inspection"].includes(String(u.status)) && !res?.store_sale && perms.has("products.publish") && (
+          {["draft", "unavailable", "inspection"].includes(String(u.status)) && !res?.store_sale && (perms.has("products.publish") || perms.has("products.update")) && (
             <form className="mt-4 rounded-xl border-2 border-green-300 bg-green-50 p-3" onSubmit={(e) => { e.preventDefault(); void goLive(u); }}>
-              <div className="text-sm font-bold text-green-900">Put it live in the app</div>
+              <div className="text-sm font-bold text-green-900">{perms.has("products.publish") ? "Put it live in the app" : "Add the photos (the owner puts it live)"}</div>
               <div className="mb-2 text-xs text-green-900">{Number(u.photos) || 0} photo{Number(u.photos) === 1 ? "" : "s"} saved. {Number(u.photos) >= MIN_PHOTOS ? "Ready: press Enter." : `Add ${MIN_PHOTOS - (Number(u.photos) || 0)} or more (front, back), then press Enter.`}</div>
               <div className="flex flex-wrap gap-2">
                 {shots.map((f, i) => (
@@ -351,7 +353,7 @@ function Body() {
                   </label>
                 )}
               </div>
-              <div className="mt-3"><Btn type="submit" disabled={busy || (Number(u.photos) || 0) + shots.length < MIN_PHOTOS}>{busy ? "Working…" : "Go live (Enter)"}</Btn></div>
+              <div className="mt-3"><Btn type="submit" disabled={busy || (Number(u.photos) || 0) + shots.length < MIN_PHOTOS}>{busy ? "Working…" : perms.has("products.publish") ? "Go live (Enter)" : "Save photos (Enter)"}</Btn></div>
             </form>
           )}
 
@@ -451,10 +453,12 @@ function Body() {
               <div className="flex flex-wrap items-center gap-2">
                 <span className="w-16 text-sm font-semibold">Storage</span>
                 {STORAGE.map(([v, l]) => <Chip key={v} on={draft.storage === v} onClick={() => set("storage", v)}>{l}</Chip>)}
+                <OtherNumber value={draft.storage} choices={STORAGE.map(([v]) => v)} onChange={(v) => set("storage", v)} suffix="GB" max={4096} label="Other storage in GB" />
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="w-16 text-sm font-semibold">RAM</span>
                 {RAM.map(([v, l]) => <Chip key={l} on={draft.ram === v} onClick={() => set("ram", v)}>{l}</Chip>)}
+                <OtherNumber value={draft.ram} choices={RAM.map(([v]) => v)} onChange={(v) => set("ram", v)} suffix="GB" max={64} label="Other RAM in GB" />
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="w-16 text-sm font-semibold">Network</span>
@@ -496,6 +500,7 @@ function Body() {
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <span className="w-16 text-sm font-semibold">Warranty</span>
             {WARRANTY_CHOICES.map(([v, l]) => <Chip key={l} on={draft.warranty === v} onClick={() => set("warranty", v)}>{l}</Chip>)}
+            <OtherNumber value={draft.warranty} choices={WARRANTY_CHOICES.map(([v]) => v)} onChange={(v) => set("warranty", v)} suffix="months" max={60} label="Other warranty in months" />
           </div>
           {perms.has("products.publish") && (
             <label className="mt-3 flex items-center gap-2 text-sm">

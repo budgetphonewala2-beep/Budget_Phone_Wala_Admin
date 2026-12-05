@@ -199,7 +199,6 @@ export const WARRANTY_CHOICES: [string, string][] = [["", "No warranty"], ["6", 
 export const warrantyText = (m: unknown) => (Number(m) > 0 ? `${Number(m)} month${Number(m) === 1 ? "" : "s"} warranty` : "No shop warranty");
 
 export function WarrantyPicker({ value, onChange, isNew }: { value: string; onChange: (v: string) => void; isNew?: boolean }) {
-  const custom = value !== "" && !WARRANTY_CHOICES.some(([v]) => v === value);
   return (
     <div>
       <div className="mb-2">
@@ -213,8 +212,22 @@ export function WarrantyPicker({ value, onChange, isNew }: { value: string; onCh
             {l}
           </button>
         ))}
-        {custom && <span className="flex min-h-11 items-center rounded-xl border-2 border-[#D7263D] bg-red-50 px-3.5 text-sm font-semibold text-[#D7263D]">{value} months</span>}
+        <OtherNumber value={value} choices={WARRANTY_CHOICES.map(([v]) => v)} onChange={onChange} suffix="months" max={60} label="Other warranty in months" />
       </div>
     </div>
+  );
+}
+
+/** Number box next to quick-pick chips, for any value the chips do not offer (e.g. 11 months, 48 GB). */
+export function OtherNumber({ value, choices, onChange, suffix, max, label }: {
+  value: string; choices: string[]; onChange: (v: string) => void; suffix: string; max: number; label: string;
+}) {
+  const custom = value !== "" && !choices.includes(value);
+  return (
+    <span className={`flex min-h-10 items-center gap-1 rounded-lg border-2 px-2 text-sm ${custom ? "border-[#D7263D] bg-red-50" : "border-neutral-200 bg-white"}`}>
+      <input aria-label={label} inputMode="numeric" placeholder="Other" className="w-14 bg-transparent text-sm font-semibold outline-none"
+        value={custom ? value : ""} onChange={(e) => { const n = e.target.value.replace(/\D/g, "").slice(0, 4); onChange(n && Number(n) <= max ? String(Number(n)) : n ? String(max) : ""); }} />
+      <span className="text-neutral-500">{suffix}</span>
+    </span>
   );
 }

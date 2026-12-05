@@ -11,7 +11,8 @@ const PermCtx = createContext<Perms>({ isOwner: false, list: [], has: () => fals
 export const usePerms = () => useContext(PermCtx);
 
 type NavItem = { href: string; label: string; perm: string; icon: IconName };
-// Daily work is always visible; everything else sits under "More" so the menu stays short.
+// The five things done every day stay on top; shop setup and rarely used pages sit under "More".
+// Every item is hidden when the person lacks its permission, so limited staff see only their own work.
 const GROUPS: { title: string; more?: boolean; items: NavItem[] }[] = [
   {
     title: "Daily",
@@ -21,35 +22,35 @@ const GROUPS: { title: string; more?: boolean; items: NavItem[] }[] = [
       { href: "/products", label: "Phones", perm: "products.read", icon: "products" },
       { href: "/orders", label: "Orders", perm: "orders.read", icon: "orders" },
       { href: "/reports", label: "Stock & sales", perm: "reports.view", icon: "chart" },
-      { href: "/support", label: "Requests & enquiries", perm: "returns.manage|warranty.manage|enquiries.manage", icon: "support" },
-      { href: "/customers", label: "Customers", perm: "customers.read", icon: "customers" },
     ],
   },
   {
-    title: "Money & stock",
+    title: "Customers",
     more: true,
     items: [
+      { href: "/support", label: "Returns, warranty & sell requests", perm: "returns.manage|warranty.manage|enquiries.manage", icon: "support" },
+      { href: "/customers", label: "Customers", perm: "customers.read", icon: "customers" },
       { href: "/payments", label: "Payments & refunds", perm: "payments.read", icon: "payments" },
-      { href: "/inventory", label: "Stock list", perm: "inventory.read", icon: "inventory" },
-      { href: "/import-export", label: "Import / export", perm: "products.import|products.export", icon: "import" },
     ],
   },
   {
     title: "Shop setup",
     more: true,
     items: [
-      { href: "/delivery", label: "Delivery & COD", perm: "delivery.configure", icon: "delivery" },
+      { href: "/delivery", label: "Delivery charges", perm: "delivery.configure", icon: "delivery" },
       { href: "/settings", label: "Shop details & policies", perm: "settings.manage|policies.manage", icon: "settings" },
-      { href: "/content", label: "Banners & FAQs", perm: "settings.manage", icon: "content" },
-      { href: "/devices", label: "Printer & scanner", perm: "products.read|inventory.read", icon: "scan" },
+      { href: "/content", label: "App banners & FAQs", perm: "settings.manage", icon: "content" },
       { href: "/marketing", label: "Coupons & offers", perm: "coupons.manage|marketing.send|notifications.send", icon: "marketing" },
+      { href: "/staff", label: "Staff", perm: "staff.read|staff.manage", icon: "staff" },
+      { href: "/devices", label: "Printer & scanner", perm: "products.read|inventory.read", icon: "scan" },
     ],
   },
   {
-    title: "Team & health",
+    title: "Advanced",
     more: true,
     items: [
-      { href: "/staff", label: "Staff", perm: "staff.read|staff.manage", icon: "staff" },
+      { href: "/inventory", label: "Stock list (all units)", perm: "inventory.read", icon: "inventory" },
+      { href: "/import-export", label: "Excel import / export", perm: "products.import|products.export", icon: "import" },
       { href: "/errors", label: "App health", perm: "audit.view", icon: "alert" },
     ],
   },
@@ -102,6 +103,11 @@ export function Shell({ children }: { children: ReactNode }) {
   }
 
   const groups = GROUPS.map((g) => ({ ...g, items: g.items.filter((n) => anyOf(perms, n.perm)) })).filter((g) => g.items.length > 0);
+  const first = groups.flatMap((g) => g.items)[0];
+  if (path === "/" && !perms.has("reports.view") && first && first.href !== "/") {
+    if (typeof window !== "undefined") window.location.replace(first.href);
+    return <Loading />;
+  }
   const current = groups.flatMap((g) => g.items).find((n) => (n.href === "/" ? path === "/" : path.startsWith(n.href)));
   const initial = (email[0] ?? "A").toUpperCase();
 
