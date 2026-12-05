@@ -2,13 +2,15 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Guard, usePerms } from "@/components/shell";
-import { Badge, Btn, Notice, TypeBadge, WARRANTY_CHOICES, inputCls, statusTone, type ItemType } from "@/components/ui";
+import { Badge, Btn, MAX_PHOTOS, MIN_PHOTOS, Notice, TypeBadge, WARRANTY_CHOICES, inputCls, statusTone, type ItemType } from "@/components/ui";
 import { errText, rpc, type Row } from "@/lib/data";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { label, rupees, toPaise } from "@/lib/format";
 import { parseLabel } from "@/lib/labelParse";
+import { LABEL_SIZES, loadDevices, loadLabelSettings, printLabels, saveLabelSettings, sizeOf, type DeviceStatus, type LabelData, type LabelSettings } from "@/lib/label";
+import { uploadProductPhoto } from "@/lib/photos";
 
-type ScanResult = Row & { ok: boolean; found?: boolean; known?: boolean; imei?: string; luhn_ok?: boolean; reason?: string; unit?: Row; suggestion?: Row | null; store_sale?: Row | null; order?: Row | null };
+type ScanResult = Row & { ok: boolean; noImei?: boolean; found?: boolean; known?: boolean; imei?: string; luhn_ok?: boolean; reason?: string; unit?: Row; suggestion?: Row | null; store_sale?: Row | null; order?: Row | null };
 type Draft = {
   type: ItemType; brand: string; model: string; storage: string; ram: string; color: string; network: string;
   price: string; cost: string; grade: string; battery: string; warranty: string; hasBox: boolean; hasBill: boolean; defects: string;
@@ -25,6 +27,13 @@ async function fetchNoImei(): Promise<Row[]> {
     .is("imei", null).not("status", "in", "(sold,archived)").order("created_at", { ascending: false }).limit(1000);
   return (data ?? []) as Row[];
 }
+/** The barcode a phone's label carries: its IMEI, or its unit code when it has none (or the IMEI is hidden from this staff member). */
+const barcodeOf = (u: Row) => (u.imei && !String(u.imei).includes("*") ? String(u.imei) : String(u.unit_code));
+const labelOfUnit = (u: Row): LabelData => ({
+  code: barcodeOf(u), title: String(u.model_name), brand: String(u.brand ?? ""), storageGb: Number(u.storage_gb) || null,
+  ramGb: Number(u.ram_gb) || null, color: String(u.color ?? ""), itemType: String(u.item_type ?? "used"), grade: String(u.condition_grade ?? ""),
+  battery: Number(u.battery_health_pct) || null, warrantyMonths: Number(u.warranty_months_override) || null, pricePaise: Number(u.selling_price_paise) || null,
+});
 const rs = (p: unknown) => (p == null || p === "" ? "" : String(Math.round(Number(p) / 100)));
 
 function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
@@ -55,6 +64,12 @@ function Body() {
   // phones listed before scanning existed have no IMEI; a scan can be attached to one of them
   const [noImei, setNoImei] = useState<Row[] | null>(null);
   const [attachQ, setAttachQ] = useState("");
+  const [labels, setLabels] = useState<LabelSettings>(() => (typeof window === "undefined" ? { sizeId: "50x25", autoPrint: true } : loadLabelSettings()));
+  const [lastLabel, setLastLabel] = useState<LabelData | null>(null);
+  const [shots, setShots] = useState<File[]>([]);
+  const [devices] = useState<DeviceStatus>(() => (typeof window === "undefined" ? {} : loadDevices()));
+  const changeLabels = (next: LabelSettings) => { setLabels(next); saveLabelSettings(next); };
+  const print = (d: LabelData) => printLabels([d], sizeOf(labels.sizeId));
 
   const loadNoImei = useCallback(async () => setNoImei(await fetchNoImei()), []);
   useEffect(() => { fetchNoImei().then(setNoImei); }, []);
@@ -89,9 +104,9 @@ function Body() {
     setLog((l) => [{ at: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }), imei, text, tone }, ...l].slice(0, 30));
 
   async function scan(raw: string) {
-    const c = raw.replace(/\D/g, "");
+    const c = raw.trim();
     if (!c) return;
-    setBusy(true); setMsg(null); setSell(null); setEditing(false); setLabelText("");
+    setBusy(true); setMsg(null); setSell(null); setEditing(false); setLabelText(""); setShots([]);
     try {
       const r = await rpc<ScanResult>("admin_scan_imei", { p_code: c });
       setRes(r);
@@ -122,6 +137,42 @@ function Body() {
     }
   }
 
+  /** A phone without an IMEI barcode: fill the details; its label carries the unit code. */
+  function startNoImei() {
+    setMsg(null); setSell(null); setShots([]); setLabelText("");
+    setRes({ ok: true, found: false, known: false, imei: "", noImei: true } as ScanResult);
+    setDraft({ type: "used", brand: "", model: "", storage: "128", ram: "", color: "", network: "5G", price: "", cost: "", grade: "A",
+      battery: "", warranty: "", hasBox: false, hasBill: false, defects: "" });
+    setEditing(true);
+    setTimeout(() => labelRef.current?.focus(), 40);
+  }
+
+  /** Second scan: upload the photos, then put the phone live in the app. */
+  async function goLive(u: Row) {
+    const have = Number(u.photos) || 0;
+    if (have + shots.length < MIN_PHOTOS) return setMsg({ kind: "error", text: `Add ${MIN_PHOTOS - have} more photo${MIN_PHOTOS - have === 1 ? "" : "s"} (front and back).` });
+    setBusy(true); setMsg(null);
+    const db = supabaseBrowser();
+    try {
+      for (let i = 0; i < shots.length; i++) {
+        setMsg({ kind: "info", text: `Uploading photo ${i + 1} of ${shots.length}…` });
+        const ph = await uploadProductPhoto(db, String(u.model_id), shots[i]);
+        const ins = await db.from("product_images").insert({ model_id: u.model_id, ...ph, sort_order: have + i + 1, is_primary: have === 0 && i === 0, alt: String(u.model_name) });
+        if (ins.error) throw ins.error;
+      }
+      await rpc("admin_go_live", { p_unit: u.id });
+      addLog(String(res?.imei ?? u.unit_code), `Live in the app: ${String(u.brand)} ${String(u.model_name)}`, "green");
+      setShots([]);
+      await scan(barcodeOf(u));
+      setMsg({ kind: "ok", text: `${String(u.brand)} ${String(u.model_name)} is live in the app.` });
+    } catch (e) {
+      setMsg({ kind: "error", text: errText(e) });
+    } finally {
+      setBusy(false);
+      focusScan();
+    }
+  }
+
   function applyLabel(t: string) {
     setLabelText(t);
     const p = parseLabel(t);
@@ -132,7 +183,7 @@ function Body() {
   }
 
   async function quickAdd() {
-    if (!draft || !res?.imei) return;
+    if (!draft || !res || (!res.imei && !res.noImei)) return;
     const price = toPaise(draft.price);
     if (!draft.brand.trim()) return setMsg({ kind: "error", text: "Choose the brand." });
     if (draft.model.trim().length < 2) return setMsg({ kind: "error", text: "Type the model, for example Galaxy S24." });
@@ -141,14 +192,21 @@ function Body() {
     setBusy(true); setMsg(null);
     try {
       const r = await rpc<Row>("admin_quick_add_phone", { p: {
-        imei: res.imei, item_type: draft.type, brand_name: draft.brand.trim(), model_name: draft.model.trim(), storage_gb: Number(draft.storage),
+        imei: res.imei || "", item_type: draft.type, brand_name: draft.brand.trim(), model_name: draft.model.trim(), storage_gb: Number(draft.storage),
         ram_gb: draft.ram ? Number(draft.ram) : null, color: draft.color.trim(), network: draft.network, price_paise: price,
         cost_paise: draft.cost ? toPaise(draft.cost) : null, grade: draft.grade, battery: draft.battery ? Number(draft.battery) : null,
         warranty_months: draft.warranty ? Number(draft.warranty) : null, has_box: draft.hasBox, has_bill: draft.hasBill, defects: draft.defects,
         publish,
       } });
-      addLog(res.imei, `Added ${draft.brand} ${draft.model} · ₹${draft.price} (${String(r.unit_code)})`, "green");
-      setMsg({ kind: "ok", text: `Added ${draft.brand} ${draft.model} to stock as ${String(r.unit_code)}. ${r.published ? "It is live in the app." : "Hidden in the app until you add photos."}` });
+      const lbl: LabelData = {
+        code: res.imei || String(r.unit_code), title: draft.model.trim(), brand: draft.brand.trim(), storageGb: Number(draft.storage), ramGb: draft.ram ? Number(draft.ram) : null,
+        color: draft.color.trim(), itemType: draft.type, grade: draft.grade, battery: draft.battery ? Number(draft.battery) : null,
+        warrantyMonths: draft.warranty ? Number(draft.warranty) : null, pricePaise: price,
+      };
+      setLastLabel(lbl);
+      if (labels.autoPrint) print(lbl);
+      addLog(res.imei || String(r.unit_code), `Added ${draft.brand} ${draft.model} · ₹${draft.price} (${String(r.unit_code)})`, "green");
+      setMsg({ kind: "ok", text: `Added ${draft.brand} ${draft.model} as ${String(r.unit_code)}.${labels.autoPrint ? " Label sent to the printer." : ""} ${r.published ? "It is live in the app." : "Stick the label on the phone. Scan it later, add 2 photos and press Enter to put it live."}` });
       setRes({ ...res, added_model: r.model_id } as ScanResult);
       setDraft(null);
       if (!brands.some((b) => b.toLowerCase() === draft.brand.trim().toLowerCase())) setBrands([...brands, draft.brand.trim()].sort());
@@ -200,8 +258,14 @@ function Body() {
 
   return (
     <div className="mx-auto max-w-3xl">
-      <h1 className="mb-1 text-2xl font-bold tracking-tight">Scan</h1>
-      <p className="mb-4 text-sm text-neutral-500">Scan a phone&apos;s IMEI barcode to add it to stock, or to sell it at the shop.</p>
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-bold tracking-tight">Scan</h1>
+        <Link href="/devices" className="flex flex-wrap gap-1.5 text-xs font-semibold" title="Check the printer and scanner">
+          <span className={`rounded-full px-2.5 py-1 ${devices.printerOkAt ? "bg-green-100 text-green-800" : "bg-amber-100 text-amber-800"}`}>{devices.printerOkAt ? "✓ Printer" : "Printer: check"}</span>
+          <span className={`rounded-full px-2.5 py-1 ${devices.scannerOkAt ? "bg-green-100 text-green-800" : "bg-amber-100 text-amber-800"}`}>{devices.scannerOkAt ? "✓ Scanner" : "Scanner: check"}</span>
+        </Link>
+      </div>
+      <p className="mb-4 text-sm text-neutral-500">1. New phone: scan its box IMEI, fill the details, Enter: the label prints. 2. Scan the label, add 2 photos, Enter: it is live. 3. Sold at the shop: scan the label.</p>
 
       <form onSubmit={(e) => { e.preventDefault(); void scan(code); }} className="mb-4">
         <div className="relative">
@@ -211,6 +275,20 @@ function Body() {
             className="w-full rounded-2xl border-2 border-[#D7263D] bg-white py-4 pl-20 pr-4 font-mono text-xl tracking-wider outline-none focus:ring-4 focus:ring-[#D7263D]/20" />
         </div>
       </form>
+
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+        {perms.has("products.create") && <Btn kind="ghost" onClick={startNoImei}>+ Phone without IMEI</Btn>}
+        <span className="ml-auto flex flex-wrap items-center gap-2 text-neutral-600">
+          <label className="flex items-center gap-1.5">Label
+            <select className="min-h-10 rounded-lg border border-neutral-300 bg-white px-2" value={labels.sizeId} onChange={(e) => changeLabels({ ...labels, sizeId: e.target.value })} aria-label="Label size">
+              {LABEL_SIZES.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+            </select>
+          </label>
+          <label className="flex items-center gap-1.5"><input type="checkbox" className="h-4 w-4" checked={labels.autoPrint} onChange={(e) => changeLabels({ ...labels, autoPrint: e.target.checked })} />Print after saving</label>
+          <button type="button" className="font-semibold text-[#D7263D] underline" onClick={() => print({ code: "354068530182830", title: "Test label", storageGb: 128, ramGb: 8, color: "Blue", itemType: "used", grade: "A", battery: 92, warrantyMonths: 6, pricePaise: 2499900 })}>Test print</button>
+          {lastLabel && <button type="button" className="font-semibold text-[#D7263D] underline" onClick={() => print(lastLabel)}>Print last again</button>}
+        </span>
+      </div>
 
       {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
 
@@ -252,6 +330,31 @@ function Body() {
             </div>
           )}
 
+          {["draft", "unavailable", "inspection"].includes(String(u.status)) && !res?.store_sale && perms.has("products.publish") && (
+            <form className="mt-4 rounded-xl border-2 border-green-300 bg-green-50 p-3" onSubmit={(e) => { e.preventDefault(); void goLive(u); }}>
+              <div className="text-sm font-bold text-green-900">Put it live in the app</div>
+              <div className="mb-2 text-xs text-green-900">{Number(u.photos) || 0} photo{Number(u.photos) === 1 ? "" : "s"} saved. {Number(u.photos) >= MIN_PHOTOS ? "Ready: press Enter." : `Add ${MIN_PHOTOS - (Number(u.photos) || 0)} or more (front, back), then press Enter.`}</div>
+              <div className="flex flex-wrap gap-2">
+                {shots.map((f, i) => (
+                  <div key={`${f.name}-${i}`} className="relative h-20 w-20 overflow-hidden rounded-lg border border-neutral-200 bg-white">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={URL.createObjectURL(f)} alt={`Photo ${i + 1}`} className="h-full w-full object-cover" />
+                    <button type="button" aria-label={`Remove photo ${i + 1}`} onClick={() => setShots(shots.filter((_, j) => j !== i))}
+                      className="absolute right-0.5 top-0.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-xs font-bold text-white">✕</button>
+                  </div>
+                ))}
+                {(Number(u.photos) || 0) + shots.length < MAX_PHOTOS && (
+                  <label className="flex h-20 w-20 cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-green-400 bg-white text-xs font-semibold text-green-800">
+                    <span className="text-xl" aria-hidden="true">📷</span>Add photo
+                    <input type="file" accept="image/*" multiple className="sr-only" disabled={busy}
+                      onChange={(e) => { const add = Array.from(e.target.files ?? []); e.target.value = ""; setShots((cur) => [...cur, ...add].slice(0, MAX_PHOTOS - (Number(u.photos) || 0))); }} />
+                  </label>
+                )}
+              </div>
+              <div className="mt-3"><Btn type="submit" disabled={busy || (Number(u.photos) || 0) + shots.length < MIN_PHOTOS}>{busy ? "Working…" : "Go live (Enter)"}</Btn></div>
+            </form>
+          )}
+
           {sell ? (
             <form className="mt-4 space-y-3 rounded-xl border border-neutral-200 p-3" onSubmit={(e) => { e.preventDefault(); void recordSale(); }}>
               <div className="text-sm font-bold">Sell at the shop</div>
@@ -271,7 +374,8 @@ function Body() {
           ) : (
             <div className="mt-4 flex flex-wrap gap-2">
               {sellable && perms.has("inventory.adjust") && <Btn onClick={() => setSell({ price: rs(u.selling_price_paise), pay: "cash", name: "", phone: "", note: "" })}>Sold at the shop</Btn>}
-              <Link href={`/products/${String(u.model_id)}`}><Btn kind="ghost">Open phone{u.status === "draft" ? " (add photos, publish)" : ""}</Btn></Link>
+              <Btn kind="ghost" onClick={() => print(labelOfUnit(u))}>Print label</Btn>
+              <Link href={`/products/${String(u.model_id)}`}><Btn kind="ghost">Open phone</Btn></Link>
             </div>
           )}
         </section>
@@ -283,12 +387,12 @@ function Body() {
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="text-xs font-semibold uppercase tracking-wide text-amber-700">{res.known ? "New stock · model recognised" : "New model · fill it once"}</div>
-              <div className="font-mono text-sm text-neutral-500">IMEI {res.imei}</div>
+              <div className="font-mono text-sm text-neutral-500">{res.noImei ? "No IMEI: the label will carry the phone's code" : `IMEI ${res.imei}`}</div>
             </div>
             {res.known && !editing && <button type="button" className="text-sm font-semibold text-[#D7263D] underline" onClick={() => setEditing(true)}>Change details</button>}
           </div>
 
-          {noImei && noImei.length > 0 && (() => {
+          {!res.noImei && noImei && noImei.length > 0 && (() => {
             const words = (attachQ || `${draft.brand} ${draft.model}`).toLowerCase().split(/\s+/).filter((w) => w.length > 1 && w !== "galaxy");
             const list = noImei.filter((u) => {
               const t = `${String(u.brand)} ${String(u.model_name)} ${String(u.storage_gb)} ${String(u.color)} ${String(u.unit_code)}`.toLowerCase();
@@ -400,7 +504,7 @@ function Body() {
             </label>
           )}
           <div className="mt-4 flex flex-wrap gap-2">
-            <Btn type="submit" disabled={busy}>{busy ? "Adding…" : "Add to stock (Enter)"}</Btn>
+            <Btn type="submit" disabled={busy}>{busy ? "Adding…" : labels.autoPrint ? "Save & print label (Enter)" : "Add to stock (Enter)"}</Btn>
             <Btn kind="ghost" onClick={() => { setRes(null); setDraft(null); focusScan(); }}>Skip</Btn>
           </div>
         </form>

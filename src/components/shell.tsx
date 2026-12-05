@@ -41,6 +41,7 @@ const GROUPS: { title: string; more?: boolean; items: NavItem[] }[] = [
       { href: "/delivery", label: "Delivery & COD", perm: "delivery.configure", icon: "delivery" },
       { href: "/settings", label: "Shop details & policies", perm: "settings.manage|policies.manage", icon: "settings" },
       { href: "/content", label: "Banners & FAQs", perm: "settings.manage", icon: "content" },
+      { href: "/devices", label: "Printer & scanner", perm: "products.read|inventory.read", icon: "scan" },
       { href: "/marketing", label: "Coupons & offers", perm: "coupons.manage|marketing.send|notifications.send", icon: "marketing" },
     ],
   },
