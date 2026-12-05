@@ -9,6 +9,7 @@ import { label, rupees, toPaise } from "@/lib/format";
 import { parseLabel } from "@/lib/labelParse";
 import { LABEL_SIZES, loadDevices, loadLabelSettings, printLabels, saveLabelSettings, sizeOf, type DeviceStatus, type LabelData, type LabelSettings } from "@/lib/label";
 import { uploadProductPhoto } from "@/lib/photos";
+import { CameraScan } from "@/components/camera-scan";
 
 type ScanResult = Row & { ok: boolean; noImei?: boolean; found?: boolean; known?: boolean; imei?: string; luhn_ok?: boolean; reason?: string; unit?: Row; suggestion?: Row | null; store_sale?: Row | null; order?: Row | null };
 type Draft = {
@@ -60,13 +61,14 @@ function Body() {
   const [msg, setMsg] = useState<{ kind: "error" | "ok" | "info"; text: string } | null>(null);
   const [log, setLog] = useState<LogItem[]>([]);
   const [brands, setBrands] = useState<string[]>([]);
-  const [publish, setPublish] = useState(false);
+  const [publish] = useState(false); // phones go live after their photos, not straight from the scan
   // phones listed before scanning existed have no IMEI; a scan can be attached to one of them
   const [noImei, setNoImei] = useState<Row[] | null>(null);
   const [attachQ, setAttachQ] = useState("");
   const [labels, setLabels] = useState<LabelSettings>(() => (typeof window === "undefined" ? { sizeId: "50x25", autoPrint: true } : loadLabelSettings()));
   const [lastLabel, setLastLabel] = useState<LabelData | null>(null);
   const [shots, setShots] = useState<File[]>([]);
+  const [camera, setCamera] = useState(false);
   const [devices] = useState<DeviceStatus>(() => (typeof window === "undefined" ? {} : loadDevices()));
   const changeLabels = (next: LabelSettings) => { setLabels(next); saveLabelSettings(next); };
   const print = (d: LabelData) => printLabels([d], sizeOf(labels.sizeId));
@@ -207,8 +209,23 @@ function Body() {
       };
       setLastLabel(lbl);
       if (labels.autoPrint) print(lbl);
+      let live = Boolean(r.published);
+      if (shots.length > 0) {
+        const db = supabaseBrowser();
+        for (let i = 0; i < shots.length; i++) {
+          setMsg({ kind: "info", text: `Uploading photo ${i + 1} of ${shots.length}…` });
+          const ph = await uploadProductPhoto(db, String(r.model_id), shots[i]);
+          const ins = await db.from("product_images").insert({ model_id: r.model_id, ...ph, sort_order: i + 1, is_primary: i === 0, alt: draft.model.trim() });
+          if (ins.error) throw ins.error;
+        }
+        if (shots.length >= MIN_PHOTOS && perms.has("products.publish")) {
+          await rpc("admin_go_live", { p_unit: r.unit_id });
+          live = true;
+        }
+        setShots([]);
+      }
       addLog(res.imei || String(r.unit_code), `Added ${draft.brand} ${draft.model} · ₹${draft.price} (${String(r.unit_code)})`, "green");
-      setMsg({ kind: "ok", text: `Added ${draft.brand} ${draft.model} as ${String(r.unit_code)}.${labels.autoPrint ? " Label sent to the printer." : ""} ${r.published ? "It is live in the app." : "Stick the label on the phone. Scan it later, add 2 photos and press Enter to put it live."}` });
+      setMsg({ kind: "ok", text: `Added ${draft.brand} ${draft.model} as ${String(r.unit_code)}.${labels.autoPrint ? " Label sent to the printer." : ""} ${live ? "It is live in the app." : perms.has("products.publish") ? "Add 2 photos (scan its label) to put it live." : "The owner will put it live."}` });
       setRes({ ...res, added_model: r.model_id } as ScanResult);
       setDraft(null);
       if (!brands.some((b) => b.toLowerCase() === draft.brand.trim().toLowerCase())) setBrands([...brands, draft.brand.trim()].sort());
@@ -269,6 +286,11 @@ function Body() {
       </div>
       <p className="mb-4 text-sm text-neutral-500">1. New phone: scan its box IMEI, fill the details, Enter: the label prints. 2. Scan the label, add 2 photos, Enter: it is live. 3. Sold at the shop: scan the label.</p>
 
+      <button type="button" onClick={() => setCamera(true)}
+        className="mb-2 flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-neutral-900 px-4 text-base font-bold text-white sm:hidden">
+        <span aria-hidden="true">📷</span> Scan with phone camera
+      </button>
+      {camera && <CameraScan onClose={() => { setCamera(false); focusScan(); }} onCode={(c) => { setCamera(false); void scan(c); }} />}
       <form onSubmit={(e) => { e.preventDefault(); void scan(code); }} className="mb-4">
         <div className="relative">
           <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-2xl" aria-hidden="true">▮▯▮</span>
@@ -279,6 +301,7 @@ function Body() {
       </form>
 
       <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+        <span className="hidden sm:inline"><Btn kind="ghost" onClick={() => setCamera(true)}>📷 Camera</Btn></span>
         {perms.has("products.create") && <Btn kind="ghost" onClick={startNoImei}>+ Phone without IMEI</Btn>}
         <span className="ml-auto flex flex-wrap items-center gap-2 text-neutral-600">
           <label className="flex items-center gap-1.5">Label
@@ -502,14 +525,28 @@ function Body() {
             {WARRANTY_CHOICES.map(([v, l]) => <Chip key={l} on={draft.warranty === v} onClick={() => set("warranty", v)}>{l}</Chip>)}
             <OtherNumber value={draft.warranty} choices={WARRANTY_CHOICES.map(([v]) => v)} onChange={(v) => set("warranty", v)} suffix="months" max={60} label="Other warranty in months" />
           </div>
-          {perms.has("products.publish") && (
-            <label className="mt-3 flex items-center gap-2 text-sm">
-              <input type="checkbox" className="h-5 w-5" checked={publish} onChange={(e) => setPublish(e.target.checked)} />
-              Show in the app now (better: add photos first, then publish)
-            </label>
-          )}
+          <div className="mt-3 rounded-xl border border-neutral-200 p-3">
+            <div className="mb-2 text-sm font-semibold">Photos <span className="font-normal text-neutral-500">· add {MIN_PHOTOS}{perms.has("products.publish") ? " and it goes live with this Enter" : ""} (or later, by scanning the label)</span></div>
+            <div className="flex flex-wrap gap-2">
+              {shots.map((f, i) => (
+                <div key={`${f.name}-${i}`} className="relative h-20 w-20 overflow-hidden rounded-lg border border-neutral-200 bg-white">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={URL.createObjectURL(f)} alt={`Photo ${i + 1}`} className="h-full w-full object-cover" />
+                  <button type="button" aria-label={`Remove photo ${i + 1}`} onClick={() => setShots(shots.filter((_, j) => j !== i))}
+                    className="absolute right-0.5 top-0.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-xs font-bold text-white">✕</button>
+                </div>
+              ))}
+              {shots.length < MAX_PHOTOS && (
+                <label className="flex h-20 w-20 cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-neutral-300 bg-neutral-50 text-xs font-semibold text-neutral-600">
+                  <span className="text-xl" aria-hidden="true">📷</span>Add photo
+                  <input type="file" accept="image/*" multiple className="sr-only" disabled={busy}
+                    onChange={(e) => { const add = Array.from(e.target.files ?? []); e.target.value = ""; setShots((cur) => [...cur, ...add].slice(0, MAX_PHOTOS)); }} />
+                </label>
+              )}
+            </div>
+          </div>
           <div className="mt-4 flex flex-wrap gap-2">
-            <Btn type="submit" disabled={busy}>{busy ? "Adding…" : labels.autoPrint ? "Save & print label (Enter)" : "Add to stock (Enter)"}</Btn>
+            <Btn type="submit" disabled={busy}>{busy ? "Adding…" : shots.length >= MIN_PHOTOS && perms.has("products.publish") ? "Add & go live (Enter)" : labels.autoPrint ? "Save & print label (Enter)" : "Add to stock (Enter)"}</Btn>
             <Btn kind="ghost" onClick={() => { setRes(null); setDraft(null); focusScan(); }}>Skip</Btn>
           </div>
         </form>
