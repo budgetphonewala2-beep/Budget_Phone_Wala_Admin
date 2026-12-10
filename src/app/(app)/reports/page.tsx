@@ -78,7 +78,7 @@ function Body() {
           <h1 className="text-2xl font-bold tracking-tight">Stock &amp; sales</h1>
           <p className="text-sm text-neutral-500">{title}: phones added, sold in the app and at the shop, money and profit.</p>
         </div>
-        <Link href="/scan"><Btn>Scan a phone</Btn></Link>
+        <Link href="/products"><Btn>Open Phones</Btn></Link>
       </div>
       <Tabs value={range} onChange={setRange} items={[
         { v: "today", label: "Today" }, { v: "7d", label: "7 days" }, { v: "month", label: "This month" }, { v: "last_month", label: "Last month" },

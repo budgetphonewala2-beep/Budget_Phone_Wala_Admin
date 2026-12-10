@@ -1,9 +1,10 @@
 "use client";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Guard, usePerms } from "@/components/shell";
 import { Badge, Btn, Empty, Loading, Notice, PageHeader, Table, Tabs, Td, TypeBadge, inputCls } from "@/components/ui";
-import { errText, useLoad, type Row } from "@/lib/data";
+import { errText, rpc, useLoad, type Row } from "@/lib/data";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { label } from "@/lib/format";
 
@@ -61,13 +62,29 @@ function Body() {
   const perms = usePerms();
   const { data, error, loading, reload } = useLoad(load, []);
   const [msg, setMsg] = useState<string | null>(null);
-  type T = "all" | "used" | "new" | "needs" | "hidden" | "removed";
+  type T = "all" | "used" | "new" | "needs" | "hidden" | "soldout" | "removed";
   // the page only renders after permissions load in the browser, so reading ?tab= here is safe
   const [tab, setTab] = useState<T>(() => {
     const t = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("tab");
-    return (["used", "new", "needs", "hidden", "removed"].includes(String(t)) ? t : "all") as T;
+    return (["used", "new", "needs", "hidden", "soldout", "removed"].includes(String(t)) ? t : "all") as T;
   });
   const [query, setQuery] = useState("");
+  const [finding, setFinding] = useState(false);
+  const router = useRouter();
+
+  /** A barcode scanner types the IMEI (or a U- code) and presses Enter: open that phone. */
+  async function findByCode() {
+    const raw = query.trim();
+    const digits = raw.replace(/\D/g, "");
+    if (!(digits.length === 15 || /^u-?\d{1,8}$/i.test(raw))) return;
+    setFinding(true); setMsg(null);
+    try {
+      const r = (await rpc("admin_scan_imei", { p_code: raw })) as unknown as Row;
+      const unit = (r.unit ?? null) as Row | null;
+      if (r.found && unit?.model_id) router.push(`/products/${String(unit.model_id)}`);
+      else setMsg(String(r.reason ?? "No phone with this IMEI in the admin yet."));
+    } catch (e) { setMsg(errText(e)); } finally { setFinding(false); }
+  }
   const canCost = perms.has("inventory.cost.view");
 
   async function setStatus(id: string, status: string) {
@@ -82,6 +99,12 @@ function Body() {
   const brandName = (id: unknown) => String(data?.brands.find((b) => b.id === id)?.name ?? "-");
   const models = (data?.models ?? []).filter((m) => m.status !== "archived");
   const count = (fn: (m: Row) => boolean) => models.filter(fn).length;
+  const inStock = (m: Row) => (data?.units ?? []).filter((u) => u.model_id === m.id && ["available", "draft", "inspection"].includes(String(u.status))).length;
+  const soldOut = (m: Row) => inStock(m) === 0 && (data?.units ?? []).some((u) => u.model_id === m.id && u.status === "sold");
+  const stockText = (m: Row) => {
+    const n = inStock(m);
+    return n > 0 ? <span className="font-semibold">{n} in stock</span> : <span className="font-semibold text-red-700">{soldOut(m) ? "Sold out" : "No stock"}</span>;
+  };
   const q = query.trim().toLowerCase();
   const shown = !data ? [] : (data.models as Row[]).filter((m) => {
     if (tab === "removed") { if (m.status !== "archived") return false; }
@@ -90,6 +113,7 @@ function Body() {
     if (tab === "new" && m.item_type !== "new") return false;
     if (tab === "hidden" && shopState(data, m).live) return false;
     if (tab === "needs" && missing(data, m, canCost).length === 0) return false;
+    if (tab === "soldout" && !soldOut(m)) return false;
     return !q || `${brandName(m.brand_id)} ${String(m.name)}`.toLowerCase().includes(q);
   });
 
@@ -129,9 +153,11 @@ function Body() {
             { v: "new", label: "New", count: count((m) => m.item_type === "new") },
             { v: "hidden", label: "Not visible", count: count((m) => !shopState(data, m).live) },
             { v: "needs", label: "Needs details", count: count((m) => missing(data, m, canCost).length > 0) },
+            { v: "soldout", label: "Sold out", count: count(soldOut) },
             { v: "removed", label: "Removed", count: data.models.filter((m) => m.status === "archived").length },
           ]} />
-          <input className={`${inputCls} mb-3 max-w-md`} type="search" placeholder="Search phones…" aria-label="Search phones" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input className={`${inputCls} mb-3 max-w-md`} type="search" placeholder="Search phones, or scan / type an IMEI…" aria-label="Search phones or IMEI" value={query} disabled={finding}
+            onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void findByCode(); }} />
           {shown.length === 0 ? (
             <Empty>{data.models.length === 0 ? "No phones yet. Press “+ Add a phone” to add your first one." : "No phones here."}</Empty>
           ) : (
@@ -146,6 +172,7 @@ function Body() {
                         <Link href={`/products/${String(m.id)}`} className="min-w-0">
                           <div className="truncate text-base font-bold">{brandName(m.brand_id)} {String(m.name)}</div>
                           <div className="text-xs text-neutral-500">{String(m.network ?? "")}{m.release_year ? ` · ${String(m.release_year)}` : ""} · {photos} photo{photos === 1 ? "" : "s"}</div>
+                          <div className="text-sm">{stockText(m)}</div>
                         </Link>
                         <TypeBadge type={m.item_type} />
                       </div>
@@ -156,7 +183,7 @@ function Body() {
                 })}
               </ul>
               <div className="hidden sm:block">
-                <Table head={["Phone", "Type", "Brand", "Photos", "In the app", ""]}>
+                <Table head={["Phone", "Type", "Brand", "Stock", "Photos", "In the app", ""]}>
                   {shown.map((m) => {
                     const photos = data.images.filter((i) => i.model_id === m.id).length;
                     return (
@@ -167,6 +194,7 @@ function Body() {
                         </Td>
                         <Td><TypeBadge type={m.item_type} /></Td>
                         <Td>{brandName(m.brand_id)}</Td>
+                        <Td className="whitespace-nowrap">{stockText(m)}</Td>
                         <Td>{photos === 0 ? <span className="text-amber-700">None</span> : photos}</Td>
                         <Td>{state(m)}</Td>
                         <Td>{actions(m)}</Td>

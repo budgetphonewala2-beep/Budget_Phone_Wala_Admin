@@ -17,7 +17,15 @@ async function load(id: string) {
     db.from("product_images").select("*").eq("model_id", id).order("sort_order"),
   ]);
   for (const r of [m, v, u, img]) if (r.error) throw r.error;
-  return { model: m.data as Row, variants: (v.data ?? []) as Row[], units: (u.data ?? []) as Row[], images: (img.data ?? []) as Row[] };
+  const units = (u.data ?? []) as Row[];
+  // active shop sales of these phones (owner / reports only); used for "Undo sale"
+  let sales: Row[] = [];
+  const soldIds = units.filter((x) => x.status === "sold").map((x) => String(x.id));
+  if (soldIds.length) {
+    const r = await db.from("store_sales").select("id,unit_id,price_paise,payment_method,sold_at").in("unit_id", soldIds).is("voided_at", null);
+    if (!r.error) sales = (r.data ?? []) as Row[];
+  }
+  return { model: m.data as Row, variants: (v.data ?? []) as Row[], units, images: (img.data ?? []) as Row[], sales };
 }
 
 type UnitForm = {
@@ -26,6 +34,8 @@ type UnitForm = {
 };
 const emptyUnit: UnitForm = { variant_id: "", condition_grade: "A", battery: "", price: "", mrp: "", cost: "", imei: "", has_bill: false, has_box: false, accessories: "", defects: "", status: "available", warranty: "" };
 const MANUAL = ["draft", "available", "inspection", "returned_repair", "unavailable", "archived"];
+const IN_STOCK = ["available", "draft", "inspection"];
+const PAYMENTS: [string, string][] = [["cash", "Cash"], ["upi", "UPI"], ["card", "Card"], ["emi", "EMI"], ["other", "Other"]];
 
 function Body({ id }: { id: string }) {
   const perms = usePerms();
@@ -34,6 +44,8 @@ function Body({ id }: { id: string }) {
   const [unit, setUnit] = useState<UnitForm | null>(null);
   const [vf, setVf] = useState({ storage: "128", ram: "4", color: "" });
   const [busy, setBusy] = useState(false);
+  const [sell, setSell] = useState<null | { unit: Row | null; price: string; payment: string }>(null);
+  const [stock, setStock] = useState<null | { from: string; qty: string; imeis: string }>(null);
   const canImei = perms.has("inventory.imei.view");
   const canCost = perms.has("inventory.cost.view");
 
@@ -109,6 +121,40 @@ function Body({ id }: { id: string }) {
     await run(() => rpc("admin_set_unit_status", { p_unit: u.id, p_to: to, p_reason: reason.trim() }), "Unit status updated.");
   }
 
+  async function sellInShop() {
+    if (!sell) return;
+    const price = toPaise(sell.price);
+    if (price == null || Number.isNaN(price) || price <= 0) return setMsg({ kind: "error", text: "Type the sale price, like 24999." });
+    setBusy(true); setMsg(null);
+    try {
+      const r = (await rpc("admin_sell_in_shop", { p_model: id, p_unit: sell.unit ? sell.unit.id : null, p_price_paise: price, p_payment: sell.payment, p_note: "" })) as unknown as Row;
+      setSell(null);
+      setMsg({ kind: "ok", text: r.gone_from_app ? "Sold. No more of this phone is live, so it is no longer shown in the app." : `Sold. ${String(r.left_in_stock)} left in stock.` });
+      await reload();
+    } catch (e) { setMsg({ kind: "error", text: errText(e) }); } finally { setBusy(false); }
+  }
+
+  async function addStock() {
+    if (!stock) return;
+    const qty = Number(stock.qty);
+    if (!Number.isInteger(qty) || qty < 1 || qty > 50) return setMsg({ kind: "error", text: "Add between 1 and 50 phones at a time." });
+    const imeis = stock.imeis.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+    await run(async () => {
+      await rpc("admin_add_stock", { p_unit: stock.from, p_qty: qty, p_imeis: imeis.length ? imeis : null });
+      setStock(null);
+    }, `${qty} added to stock.`);
+  }
+
+  async function undoSale(u: Row, sale: Row) {
+    const reason = window.prompt(`Undo the shop sale of ${String(u.unit_code)} (${rupees(Number(sale.price_paise))})? Type the reason (it goes back to stock as a draft):`);
+    if (!reason || reason.trim().length < 3) return;
+    await run(() => rpc("admin_void_store_sale", { p_sale: sale.id, p_reason: reason.trim() }), "Sale undone. The phone is back in stock as a draft: press Put live when it is ready.");
+  }
+
+  async function putLive(list: Row[]) {
+    await run(async () => { for (const u of list) await rpc("admin_go_live", { p_unit: u.id }); }, list.length === 1 ? "The phone is live in the app." : `${list.length} phones are live in the app.`);
+  }
+
   async function upload(input: HTMLInputElement) {
     const picked = input.files ? Array.from(input.files) : [];
     input.value = "";
@@ -162,11 +208,24 @@ function Body({ id }: { id: string }) {
   if (error) return <Notice>{error}</Notice>;
   if (loading && !data) return <Loading />;
   if (!data) return null;
-  const { model, variants, units, images } = data;
+  const { model, variants, units, images, sales } = data;
+  const inStock = units.filter((u) => IN_STOCK.includes(String(u.status)));
+  const liveUnits = units.filter((u) => u.status === "available");
+  const drafts = units.filter((u) => u.status === "draft");
+  const soldCount = units.filter((u) => u.status === "sold").length;
+  const canSell = perms.has("inventory.adjust");
+  const canLive = perms.has("products.publish") && perms.has("inventory.adjust");
+  const showPutLive = canLive && drafts.length > 0 && images.length >= 2 && model.status !== "archived";
   const pub = (path: string) => photoUrl(supabaseBrowser(), path);
   const vName = (u: Row) => `${String(u.storage_gb)}GB · ${String(u.color)}`;
   const unitActions = (u: Row) => (
                   <div className="flex flex-wrap gap-1.5">
+                    {canSell && IN_STOCK.includes(String(u.status)) && (
+                      <Btn onClick={() => setSell({ unit: u, price: String(Number(u.selling_price_paise) / 100), payment: "cash" })}>Sold in shop</Btn>
+                    )}
+                    {canSell && u.status === "sold" && sales.some((x) => x.unit_id === u.id) && (
+                      <Btn kind="ghost" onClick={() => void undoSale(u, sales.find((x) => x.unit_id === u.id) as Row)}>Undo sale</Btn>
+                    )}
                     {perms.has("products.update") && !["sold", "reserved"].includes(String(u.status)) && (
                       <Btn kind="ghost" onClick={() => setUnit({
                         id: String(u.id), variant_id: String(u.variant_id), condition_grade: String(u.condition_grade), battery: String(u.battery_health_pct ?? ""),
@@ -203,7 +262,8 @@ function Body({ id }: { id: string }) {
           <div className={`mb-4 rounded-2xl border p-4 text-sm ${live ? "border-green-200 bg-green-50" : "border-amber-200 bg-amber-50"}`}>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <strong>{live ? "This phone is live in the app." : "Customers cannot see this phone yet."}</strong>
-              {model.status !== "published" && model.status !== "archived" && perms.has("products.publish") && (
+              {showPutLive && <Btn disabled={busy} onClick={() => void putLive(drafts)}>Put live{drafts.length > 1 ? ` (${drafts.length})` : ""}</Btn>}
+              {!showPutLive && model.status !== "published" && model.status !== "archived" && perms.has("products.publish") && (
                 <Btn disabled={busy} onClick={() => run(async () => { const { error: e } = await supabaseBrowser().from("product_models").update({ status: "published", published_at: new Date().toISOString() }).eq("id", id); if (e) throw e; }, "Published.")}>Publish now</Btn>
               )}
             </div>
@@ -251,9 +311,19 @@ function Body({ id }: { id: string }) {
           )}
         </Card>
 
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold">Phones in stock</h2>
-          {perms.has("products.create") && <Btn disabled={variants.length === 0} onClick={() => setUnit({ ...emptyUnit, status: perms.has("products.publish") ? "available" : "draft", variant_id: String(variants[0]?.id ?? "") })}>Add another unit</Btn>}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-bold">Stock</h2>
+            <div className="text-sm text-neutral-600">
+              <b className={inStock.length === 0 ? "text-red-700" : "text-neutral-900"}>{inStock.length === 0 ? "Out of stock" : `${inStock.length} in stock`}</b>
+              {" · "}{liveUnits.length} live in the app{drafts.length ? ` · ${drafts.length} waiting (draft)` : ""}{soldCount ? ` · ${soldCount} sold` : ""}
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {canSell && inStock.length > 0 && <Btn onClick={() => setSell({ unit: null, price: String(Number((liveUnits[0] ?? inStock[0]).selling_price_paise) / 100), payment: "cash" })}>Sold in shop</Btn>}
+            {perms.has("products.create") && units.length > 0 && <Btn kind="ghost" onClick={() => setStock({ from: String((inStock[0] ?? units[0]).id), qty: "1", imeis: "" })}>Add stock</Btn>}
+            {perms.has("products.create") && <Btn kind="ghost" disabled={variants.length === 0} onClick={() => setUnit({ ...emptyUnit, status: perms.has("products.publish") ? "available" : "draft", variant_id: String(variants[0]?.id ?? "") })}>{units.length ? "Add a different unit" : "Add the first unit"}</Btn>}
+          </div>
         </div>
         {units.length === 0 ? <Empty>No phone units yet. Add storage and colour above, then press “Add another unit”.</Empty> : (<>
           <ul className="space-y-3 sm:hidden">
@@ -291,6 +361,35 @@ function Body({ id }: { id: string }) {
           </div>
         </>)}
       </div>
+
+      {sell && (
+        <Modal title="Sold in shop" onClose={() => setSell(null)}>
+          <div className="space-y-3">
+            <p className="text-sm text-neutral-600">{sell.unit ? `${String(sell.unit.unit_code)} · ${vName(sell.unit)}` : `The oldest ${String(model.name)} in stock is marked sold.`} It is taken out of stock{inStock.length === 1 ? " and, as it is the last one, removed from the app" : ""}.</p>
+            <Field label="Sold for (₹)"><input className={inputCls} inputMode="decimal" autoFocus value={sell.price} onChange={(e) => setSell({ ...sell, price: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") void sellInShop(); }} /></Field>
+            <Field label="Paid by">
+              <div className="flex flex-wrap gap-2">{PAYMENTS.map(([v, l]) => (
+                <button key={v} type="button" onClick={() => setSell({ ...sell, payment: v })}
+                  className={`rounded-xl px-3.5 py-2 text-sm font-semibold ${sell.payment === v ? "bg-[#D7263D] text-white" : "border border-neutral-300 bg-white"}`}>{l}</button>))}</div>
+            </Field>
+            <div className="flex gap-2"><Btn disabled={busy} onClick={sellInShop}>{busy ? "Saving…" : "Mark sold"}</Btn><Btn kind="ghost" onClick={() => setSell(null)}>Cancel</Btn></div>
+          </div>
+        </Modal>
+      )}
+
+      {stock && (
+        <Modal title="Add stock" onClose={() => setStock(null)}>
+          <div className="space-y-3">
+            <Field label="Same as"><select className={inputCls} value={stock.from} onChange={(e) => setStock({ ...stock, from: e.target.value })}>
+              {units.map((u) => <option key={String(u.id)} value={String(u.id)}>{vName(u)} · {rupees(Number(u.selling_price_paise))}{model.item_type === "new" ? "" : ` · ${String(u.condition_grade)}`} · {String(u.unit_code)}</option>)}</select></Field>
+            <Field label="How many"><input className={inputCls} inputMode="numeric" value={stock.qty} onChange={(e) => setStock({ ...stock, qty: e.target.value })} /></Field>
+            {canImei && <Field label="IMEIs (optional: one per line, or scan them)" hint="Each new phone gets the next IMEI; leave empty to add them later.">
+              <textarea className={inputCls} rows={3} inputMode="numeric" value={stock.imeis} onChange={(e) => setStock({ ...stock, imeis: e.target.value })} /></Field>}
+            <p className="text-xs text-neutral-500">Price, grade, warranty and the rest are copied. {model.status === "published" && images.length >= 2 ? "They go live in the app straight away." : "They wait as drafts until the phone has 2 photos and is put live."}</p>
+            <div className="flex gap-2"><Btn disabled={busy} onClick={addStock}>{busy ? "Adding…" : "Add to stock"}</Btn><Btn kind="ghost" onClick={() => setStock(null)}>Cancel</Btn></div>
+          </div>
+        </Modal>
+      )}
 
       {unit && (
         <Modal title={unit.id ? "Edit unit" : "Add unit"} onClose={() => setUnit(null)}>

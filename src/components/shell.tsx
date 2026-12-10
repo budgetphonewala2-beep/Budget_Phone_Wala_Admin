@@ -18,7 +18,6 @@ const GROUPS: { title: string; more?: boolean; items: NavItem[] }[] = [
     title: "Daily",
     items: [
       { href: "/", label: "Home", perm: "reports.view", icon: "dashboard" },
-      { href: "/scan", label: "Scan", perm: "products.read|inventory.read", icon: "scan" },
       { href: "/products", label: "Phones", perm: "products.read", icon: "products" },
       { href: "/orders", label: "Orders", perm: "orders.read", icon: "orders" },
       { href: "/reports", label: "Stock & sales", perm: "reports.view", icon: "chart" },
@@ -42,7 +41,6 @@ const GROUPS: { title: string; more?: boolean; items: NavItem[] }[] = [
       { href: "/content", label: "App banners & FAQs", perm: "settings.manage", icon: "content" },
       { href: "/marketing", label: "Coupons & offers", perm: "coupons.manage|marketing.send|notifications.send", icon: "marketing" },
       { href: "/staff", label: "Staff", perm: "staff.read|staff.manage", icon: "staff" },
-      { href: "/devices", label: "Printer & scanner", perm: "products.read|inventory.read", icon: "scan" },
       { href: "/sync", label: "Shop PC sync", perm: "products.read|inventory.read", icon: "inventory" },
     ],
   },
