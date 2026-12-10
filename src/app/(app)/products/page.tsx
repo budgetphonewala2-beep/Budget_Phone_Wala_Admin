@@ -12,7 +12,7 @@ async function load() {
   const [models, brands, variants, units, images] = await Promise.all([
     db.from("product_models").select("id,name,status,network,release_year,brand_id,item_type").order("created_at", { ascending: false }),
     db.from("brands").select("id,name,is_active"),
-    db.from("product_variants").select("id,model_id,status"),
+    db.from("product_variants").select("id,model_id,status,storage_gb,color"),
     db.from("admin_inventory_units").select("model_id,status,battery_health_pct,imei_masked,acquisition_cost_paise").limit(5000),
     db.from("product_images").select("model_id").not("model_id", "is", null).limit(5000),
   ]);
@@ -30,6 +30,11 @@ function missing(d: Data, m: Row, canCost: boolean): string[] {
   const units = d.units.filter((u) => u.model_id === m.id && !["sold", "archived"].includes(String(u.status)));
   const photos = d.images.filter((i) => i.model_id === m.id).length;
   const out: string[] = [];
+  const brand = d.brands.find((b) => b.id === m.brand_id);
+  const variants = d.variants.filter((v) => v.model_id === m.id);
+  if (!brand || String(brand.name).toLowerCase() === "other") out.push("brand");
+  if (variants.some((v) => v.storage_gb == null)) out.push("storage");
+  if (variants.some((v) => !v.color || String(v.color).toLowerCase() === "not set")) out.push("colour");
   if (photos < 2) out.push(photos === 0 ? "no photos" : "only 1 photo");
   if (m.item_type !== "new" && units.some((u) => !u.battery_health_pct)) out.push("battery %");
   if (units.some((u) => !u.imei_masked)) out.push("IMEI (scan it)");
@@ -56,7 +61,12 @@ function Body() {
   const perms = usePerms();
   const { data, error, loading, reload } = useLoad(load, []);
   const [msg, setMsg] = useState<string | null>(null);
-  const [tab, setTab] = useState<"all" | "used" | "new" | "needs" | "hidden" | "removed">("all");
+  type T = "all" | "used" | "new" | "needs" | "hidden" | "removed";
+  // the page only renders after permissions load in the browser, so reading ?tab= here is safe
+  const [tab, setTab] = useState<T>(() => {
+    const t = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("tab");
+    return (["used", "new", "needs", "hidden", "removed"].includes(String(t)) ? t : "all") as T;
+  });
   const [query, setQuery] = useState("");
   const canCost = perms.has("inventory.cost.view");
 

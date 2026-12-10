@@ -43,15 +43,7 @@ const GROUPS: { title: string; more?: boolean; items: NavItem[] }[] = [
       { href: "/marketing", label: "Coupons & offers", perm: "coupons.manage|marketing.send|notifications.send", icon: "marketing" },
       { href: "/staff", label: "Staff", perm: "staff.read|staff.manage", icon: "staff" },
       { href: "/devices", label: "Printer & scanner", perm: "products.read|inventory.read", icon: "scan" },
-    ],
-  },
-  {
-    title: "Advanced",
-    more: true,
-    items: [
-      { href: "/inventory", label: "Stock list (all units)", perm: "inventory.read", icon: "inventory" },
-      { href: "/import-export", label: "Excel import / export", perm: "products.import|products.export", icon: "import" },
-      { href: "/errors", label: "App health", perm: "audit.view", icon: "alert" },
+      { href: "/sync", label: "Shop PC sync", perm: "products.read|inventory.read", icon: "inventory" },
     ],
   },
 ];
